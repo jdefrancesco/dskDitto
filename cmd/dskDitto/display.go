@@ -2,12 +2,46 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/jdefrancesco/dskDitto/internal/buildinfo"
+	"github.com/jdefrancesco/dskDitto/internal/ui"
 
 	"github.com/pterm/pterm"
 	"github.com/pterm/pterm/putils"
 )
+
+// Environment variables, besides NO_COLOR, that control colors.
+const (
+	colorsEnvVar   = "DSKDITTO_COLORS"
+	lsColorsEnvVar = "LS_COLORS"
+)
+
+// setupColors applies --no-color/NO_COLOR, --color-safe, DSKDITTO_COLORS and
+// LS_COLORS to the TUI and to pterm's console output, and reports whether
+// colors are off. Invalid DSKDITTO_COLORS entries are reported on stderr and
+// skipped; they don't stop the run.
+func setupColors(opts commandOptions) bool {
+	disabled := colorsDisabled(opts, os.Getenv(noColorEnvVar))
+	if disabled {
+		// pterm forces color on when it loads, so it has to be turned off here.
+		pterm.DisableColor()
+	}
+
+	err := ui.ConfigureColors(ui.ColorOptions{
+		Disabled:  disabled,
+		Safe:      opts.colorSafe,
+		Overrides: os.Getenv(colorsEnvVar),
+		LSColors:  os.Getenv(lsColorsEnvVar),
+	})
+	if err != nil {
+		for _, line := range strings.Split(err.Error(), "\n") {
+			fmt.Fprintf(os.Stderr, "warning: %s\n", line)
+		}
+	}
+	return disabled
+}
 
 // showHeader prints dskDitto banner.
 // When safe is true, it avoids explicit colors to maximize contrast across themes.

@@ -183,6 +183,71 @@ func TestToggleCurrentFileMarkAllowsFuzzyGroup(t *testing.T) {
 	}
 }
 
+func TestMarkKeyAdvancesCursorToNextEntry(t *testing.T) {
+	// Layout: [0] group A (expanded), [1] /a/1, [2] /a/2, [3] group B (expanded), [4] /b/1
+	newTestModel := func(cursor int) *model {
+		m := &model{
+			mode: modeTree,
+			groups: []*dupview.Group{
+				{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}},
+				{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2", Status: fileStatusDeleted}}},
+			},
+		}
+		m.rebuildVisibleNodes()
+		m.cursor = cursor
+		return m
+	}
+
+	tests := []struct {
+		name       string
+		key        string
+		cursor     int
+		wantCursor int
+		wantMarked bool
+		group      int
+		file       int
+	}{
+		{name: "m on file moves to next file", key: "m", cursor: 1, wantCursor: 2, wantMarked: true, group: 0, file: 0},
+		{name: "space on file moves to next file", key: " ", cursor: 1, wantCursor: 2, wantMarked: true, group: 0, file: 0},
+		{name: "last file in group moves to next group", key: "m", cursor: 2, wantCursor: 3, wantMarked: true, group: 0, file: 1},
+		{name: "m on group header does not move", key: "m", cursor: 0, wantCursor: 0, wantMarked: false, group: 0, file: 0},
+		{name: "deleted entry is not toggled and cursor stays", key: "m", cursor: 5, wantCursor: 5, wantMarked: false, group: 1, file: 1},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel(tc.cursor)
+
+			m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tc.key)})
+
+			if m.cursor != tc.wantCursor {
+				t.Fatalf("cursor = %d, want %d", m.cursor, tc.wantCursor)
+			}
+			if got := m.groups[tc.group].Files[tc.file].Marked; got != tc.wantMarked {
+				t.Fatalf("marked = %v, want %v", got, tc.wantMarked)
+			}
+		})
+	}
+}
+
+func TestMarkKeyOnLastRowKeepsCursorInBounds(t *testing.T) {
+	m := &model{
+		mode:   modeTree,
+		groups: []*dupview.Group{{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}},
+	}
+	m.rebuildVisibleNodes()
+	m.cursor = len(m.visible) - 1
+
+	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
+
+	if m.cursor != len(m.visible)-1 {
+		t.Fatalf("cursor = %d, want last row %d", m.cursor, len(m.visible)-1)
+	}
+	if !m.groups[0].Files[1].Marked {
+		t.Fatalf("expected last file to be marked")
+	}
+}
+
 func TestEffectiveWidthUsesWideTerminalWidth(t *testing.T) {
 	m := &model{width: 180}
 

@@ -413,20 +413,29 @@ func EstimateGroupTotalSize(dMap *dmap.Dmap, files []string) uint64 {
 	return total
 }
 
+// shortHashLen is how many hex characters of a content digest are shown to
+// identify a group on screen.
+const shortHashLen = 7
+
+// ShortHash returns the git-style hex prefix used to label a group in the TUI
+// and GUI. The full digest is still written by the JSON/CSV exports.
+func ShortHash(hash dmap.Digest) string {
+	return fmt.Sprintf("%x", hash[:])[:shortHashLen]
+}
+
 func FormatGroupTitle(hash dmap.Digest, info dmap.MatchInfo, count int, totalSize uint64) string {
 	if count == 0 {
 		return "Empty group"
 	}
 
-	const tmpl = "%s - %d files - (approx. size %s)"
+	const tmpl = "%s - %d files - %s"
 	if info.Type == dmap.MatchName {
 		return fmt.Sprintf(tmpl, "Name: "+info.Key, count, utils.DisplaySize(totalSize))
 	}
 	if info.Type == dmap.MatchFuzzy {
 		return fmt.Sprintf(tmpl, "Similar: "+info.Key, count, utils.DisplaySize(totalSize))
 	}
-	hashHex := fmt.Sprintf("%x", hash[:16])
-	return fmt.Sprintf(tmpl, hashHex, count, utils.DisplaySize(totalSize))
+	return fmt.Sprintf(tmpl, ShortHash(hash), count, utils.DisplaySize(totalSize))
 }
 
 func AutoMarkGroup(group *Group) {

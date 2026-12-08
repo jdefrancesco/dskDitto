@@ -1371,22 +1371,13 @@ func drawChevron(x, y float32, expanded bool, color rl.Color) {
 	)
 }
 
-func formatCompactGroupTitle(group *dupview.Group) string {
-	if group == nil {
-		return ""
-	}
-	return fmt.Sprintf("%s - %d files - approx. %s", groupKeyText(group), len(group.Files), utils.DisplaySize(group.TotalSz))
-}
-
+// hashPrefix returns the same short hash the TUI shows, so a group is labelled
+// identically in both front ends.
 func hashPrefix(group *dupview.Group) string {
 	if group == nil {
 		return ""
 	}
-	hash := fmt.Sprintf("%x", group.Hash)
-	if len(hash) > 16 {
-		return hash[:16]
-	}
-	return hash
+	return dupview.ShortHash(group.Hash)
 }
 
 func groupKeyLabel(group *dupview.Group) string {

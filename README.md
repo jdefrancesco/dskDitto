@@ -80,7 +80,7 @@ Regenerate saved scripts after updating dskDitto to pick up new flags.
 dskDitto [options] PATH ...
 ```
 
-Run `dskDitto --help` for the full, categorized reference (General, Filtering & Scanning, Search Scope, Fuzzy Matching, Duplicate Actions, Output & Export, Backup & Restore); it's colorized by default and falls back to plain text with `--color-safe` or when output isn't a terminal. Common flags, most with a single-letter shorthand:
+Run `dskDitto --help` for the full, categorized reference (General, Filtering & Scanning, Search Scope, Fuzzy Matching, Duplicate Actions, Output & Export, Backup & Restore); it's colorized by default and falls back to plain text with `--color-safe`, `--no-color`, or `NO_COLOR` (see [Colors](#colors)). Common flags, most with a single-letter shorthand:
 
 | Flag                      | Short | Description                                                                                         |
 | ------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
@@ -105,7 +105,7 @@ Run `dskDitto --help` for the full, categorized reference (General, Filtering & 
 | `--depth <levels>`        | `-d`  | Limit recursion to `<levels>` directories below the starting paths                                  |
 | `--dups <count>`          |       | Only show groups that contain at least `<count>` files                                              |
 | `--text`, `--bullet`      | `-t`, `-b` | Render duplicates without launching the TUI                                                    |
-| `--remove <keep>`         | `-r`  | Operate on duplicates, keeping the first `<keep>` entries per group                                 |
+| `--remove <keep>`         | `-r`  | Operate on duplicates, keeping the first `<keep>` entries per group (alphabetical by full path; with `--file`, the target is always kept) |
 | `--link`                  | `-l`  | With `--remove`, convert extra duplicates to symlinks instead of deleting them                      |
 | `--reflink`               | `-R`  | With `--remove`, convert extra duplicates to reflinks (copy-on-write clones) instead of deleting them |
 | `--file <path>`           | `-f`  | Only report duplicates of the given file; with `--name-only`, match by that file's exact name       |
@@ -119,6 +119,7 @@ Run `dskDitto --help` for the full, categorized reference (General, Filtering & 
 | `--json-out <file>`       |       | Write duplicate groups to JSON                                                                      |
 | `--fs-detect <path>`      |       | Print the filesystem type that contains `<path>`                                                    |
 | `--color-safe`            |       | Use a high-compatibility theme (TUI and `--help`) that avoids custom colors                          |
+| `--no-color`              |       | Turn off all colors, like setting `NO_COLOR` (see [Colors](#colors))                                 |
 | `--no-confirm`            | `-y`  | Skip interactive confirmation codes for TUI/GUI delete, link, and reflink actions                    |
 | `--dry-run`               | `-n`  | With `--restore`, print actions without writing files                                               |
 
@@ -332,6 +333,30 @@ dskDitto --json-out dupes.json ~/Projects
 
 [Bubble Tea](https://github.com/charmbracelet/bubbletea) was used for TUI
 
+### Colors
+
+- **No color:** `--no-color`, or any non-empty `NO_COLOR` ([no-color.org](https://no-color.org)), turns off every color: the banner, status lines, `--help` and the TUI. With `--no-color` the TUI still uses bold, faint and reverse video so the cursor stays easy to spot. With `NO_COLOR` it prints no styling at all.
+- **Safe palette:** `--color-safe` drops the built-in colors but still applies the two variables below.
+- **Your own TUI colors:** set `DSKDITTO_COLORS` to `element=code` pairs separated by `:`. The codes are the same SGR codes `LS_COLORS` uses: `1` bold, `2` faint, `4` underline, `7` reverse, `30`–`37` and `90`–`97` foreground, `40`–`47` and `100`–`107` background, `38;5;N` for a 256-color index, `38;2;R;G;B` for 24-bit color, and `0` for your terminal's default.
+
+  | Element | What it colors |
+  | --- | --- |
+  | `title`, `divider`, `footer` | Header, separator lines, key help at the bottom |
+  | `cursor` | The `▸` marker on the selected row |
+  | `group` | Group lines (`55e5934 - 2 files - 78.54 KiB`) |
+  | `file` | File paths, when `LS_COLORS` doesn't color them |
+  | `marked`, `unmarked` | The `■` / `□` boxes and the marked-file count |
+  | `done`, `error`, `result`, `info` | DELETED/LINKED/REFLINK tags, errors, action results, notes |
+  | `code`, `input`, `border` | Confirmation code, what you type, the dialog border (`border` uses only a foreground color) |
+
+  ```bash
+  # Yellow group lines instead of the default dim gray, orange cursor, plain file paths
+  export DSKDITTO_COLORS='group=33:cursor=1;38;5;208:file=0'
+  ```
+
+  Entries that can't be used are reported as warnings and skipped; the rest still apply.
+- **File paths follow `LS_COLORS`:** when the GNU-style `LS_COLORS` is set, paths are colored the way `ls` would: the directory part with `di`, and the file name by `ln` (symlink), `ex` (executable), its extension (`*.jpg=...`, case-insensitive; as in `ls`, the last matching entry wins), or `fi`. Directories, symlinks and executables get `ls`'s default colors when `LS_COLORS` leaves them out, and `ln=target` colors symlinks by their name. The BSD/macOS `LSCOLORS` variable isn't used; it has no per-extension colors. On macOS you can generate `LS_COLORS` with `gdircolors` (from coreutils) or `vivid`.
+
 ## GUI Result Display
 
 ![Screenshot: Raylib GUI duplicate review](./ss/ss-gui-modern.png)
@@ -399,6 +424,7 @@ See [`DittoDoc`](docs/DittoDoc.md)
 ## Configuration
 
 - **Log level:** set `DSKDITTO_LOG_LEVEL` to `debug`, `info`, `warn`, etc.
+- **Colors:** `NO_COLOR`, `DSKDITTO_COLORS` and `LS_COLORS`; see [Colors](#colors).
 - **Default options:** wrap `dskDitto` in a shell alias or script with your favorite defaults.
 - **Profiling:** supply `--pprof host:port` to expose Go's `pprof` endpoints while the tool runs.
 

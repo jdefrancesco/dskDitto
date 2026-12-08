@@ -47,99 +47,6 @@ var (
 	currentProgram *tea.Program
 )
 
-var (
-	styleMu sync.RWMutex
-
-	titleStyle          lipgloss.Style
-	dividerStyle        lipgloss.Style
-	cursorActiveStyle   lipgloss.Style
-	cursorInactiveStyle lipgloss.Style
-	groupStyle          lipgloss.Style
-	groupCollapsedStyle lipgloss.Style
-	fileStyle           lipgloss.Style
-	markedStyle         lipgloss.Style
-	unmarkedStyle       lipgloss.Style
-	statusDeletedStyle  lipgloss.Style
-	statusErrorStyle    lipgloss.Style
-	statusInfoStyle     lipgloss.Style
-	footerStyle         lipgloss.Style
-	resultStyle         lipgloss.Style
-	emptyStateStyle     lipgloss.Style
-	confirmPanelStyle   lipgloss.Style
-	confirmCodeStyle    lipgloss.Style
-	confirmInputStyle   lipgloss.Style
-	errorTextStyle      lipgloss.Style
-)
-
-type uiTheme int
-
-const (
-	themeDefault uiTheme = iota
-	themeSafe
-)
-
-func init() {
-	applyTheme(themeDefault)
-}
-
-// EnableSafeColors switches the TUI to use a conservative ANSI palette.
-// This avoids custom truecolor/hex values for terminals with problematic color rendering.
-func EnableSafeColors() {
-	applyTheme(themeSafe)
-}
-
-func applyTheme(theme uiTheme) {
-	styleMu.Lock()
-	defer styleMu.Unlock()
-
-	switch theme {
-	case themeSafe:
-		// "Safe" theme: avoid picking colors entirely.
-		// Some terminals/themes remap both truecolor and ANSI palettes in surprising ways.
-		// Using terminal defaults plus basic text attributes tends to maximize contrast.
-		titleStyle = lipgloss.NewStyle().Bold(true).PaddingBottom(0)
-		dividerStyle = lipgloss.NewStyle().Faint(true)
-		cursorActiveStyle = lipgloss.NewStyle().Reverse(true).Bold(true)
-		cursorInactiveStyle = lipgloss.NewStyle()
-		groupStyle = lipgloss.NewStyle().Bold(true)
-		groupCollapsedStyle = lipgloss.NewStyle().Bold(true)
-		fileStyle = lipgloss.NewStyle()
-		markedStyle = lipgloss.NewStyle().Bold(true)
-		unmarkedStyle = lipgloss.NewStyle().Faint(true)
-		statusDeletedStyle = lipgloss.NewStyle().Bold(true)
-		statusErrorStyle = lipgloss.NewStyle().Bold(true).Underline(true)
-		statusInfoStyle = lipgloss.NewStyle().Faint(true)
-		footerStyle = lipgloss.NewStyle().Faint(true)
-		resultStyle = lipgloss.NewStyle().Bold(true)
-		emptyStateStyle = lipgloss.NewStyle().Faint(true).Italic(true)
-		confirmPanelStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(1, 2)
-		confirmCodeStyle = lipgloss.NewStyle().Bold(true)
-		confirmInputStyle = lipgloss.NewStyle().Bold(true)
-		errorTextStyle = lipgloss.NewStyle().Bold(true).Underline(true)
-	default:
-		// Default theme: adaptive truecolor/hex tuned for light+dark.
-		titleStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#065F46", Dark: "#A6E22E"}).Bold(true).PaddingBottom(0)
-		dividerStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#9CA3AF", Dark: "#3F3F46"})
-		cursorActiveStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#DC2626", Dark: "#FF5555"}).Bold(true)
-		cursorInactiveStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#5C6370"})
-		groupStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#92400E", Dark: "#FFD866"}).Bold(false)
-		groupCollapsedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#92400E", Dark: "#FFD866"})
-		fileStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#111827", Dark: "#E5E5E5"})
-		markedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#50FA7B"}).Bold(true)
-		unmarkedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#9CA3AF", Dark: "#6B7280"})
-		statusDeletedStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#50FA7B"}).Bold(true)
-		statusErrorStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#FF5555"}).Bold(true)
-		statusInfoStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#4B5563", Dark: "#7F848E"})
-		footerStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#4B5563", Dark: "#9CA3AF"})
-		resultStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B45309", Dark: "#FFB86C"})
-		emptyStateStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#6C7086"}).Italic(true)
-		confirmPanelStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.AdaptiveColor{Light: "#15803D", Dark: "#86fb71ff"}).Padding(1, 2)
-		confirmCodeStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#92400E", Dark: "#FBBF24"})
-		confirmInputStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#111827", Dark: "#E2E8F0"})
-		errorTextStyle = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B91C1C", Dark: "#F87171"}).Bold(true)
-	}
-}
-
 func setCurrentProgram(p *tea.Program) {
 	programMu.Lock()
 	defer programMu.Unlock()
@@ -350,9 +257,12 @@ func (m *model) handleTreeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		m.toggleCurrentGroup()
 
-	// m and space bar will mark a file.
+	// m and space bar mark a file, then step to the next row so a run of
+	// files can be marked with repeated presses.
 	case "m", " ":
-		m.toggleCurrentFileMark()
+		if m.toggleCurrentFileMark() {
+			m.moveCursor(1)
+		}
 
 	case "d":
 		m.startConfirmationPrompt(confirmDelete)
@@ -674,19 +584,22 @@ func (m *model) setAllGroupsExpanded(expanded bool) {
 	}
 }
 
-func (m *model) toggleCurrentFileMark() {
+// toggleCurrentFileMark flips the mark on the file under the cursor and reports
+// whether anything changed. Group rows and deleted files are left alone.
+func (m *model) toggleCurrentFileMark() bool {
 	node := m.currentNode()
 	if node == nil || node.typ != nodeFile {
-		return
+		return false
 	}
 
 	entry := m.groups[node.group].Files[node.file]
 	if entry.Status == fileStatusDeleted {
-		return
+		return false
 	}
 
 	entry.Marked = !entry.Marked
 	m.deleteResult = ""
+	return true
 }
 
 // markAllFiles marks every non-deleted file in all groups.
@@ -854,9 +767,10 @@ func (m *model) renderNodeLine(ref nodeRef, selected bool) string {
 		used := lipgloss.Width(markStr) + lipgloss.Width(statusStr)
 		pathMax := max(avail-used, 1)
 		path := entry.Path
+		kind := pathKindOf(entry.Path)
 		// If this path is currently a symlink on disk, annotate it so the user
 		// can distinguish converted duplicates.
-		if dupview.IsSymlink(entry.Path) {
+		if kind == kindSymlink {
 			path += " [symlink]"
 		}
 		if runewidth.StringWidth(path) > pathMax {
@@ -864,12 +778,12 @@ func (m *model) renderNodeLine(ref nodeRef, selected bool) string {
 		}
 
 		// Recompute status with the final remaining width after mark+path (in case status was too big).
-		usedAfterPath := lipgloss.Width(markStr) + lipgloss.Width(fileStyle.Render(path))
+		usedAfterPath := lipgloss.Width(markStr) + lipgloss.Width(path)
 		rem := max(avail-usedAfterPath, 0)
 		statusStr = formatFileStatus(entry, rem)
 		body := lipgloss.JoinHorizontal(lipgloss.Left,
 			markStr,
-			fileStyle.Render(path),
+			renderPath(entry.Path, path, kind),
 			statusStr,
 		)
 		content = body
@@ -1157,7 +1071,7 @@ func estimateGroupTotalSize(files []string) uint64 {
 	return dupview.EstimateGroupTotalSize(nil, files)
 }
 
-// formatGroupTitle constructs a descriptive label for a digest-based group, summarizing its hash, file count, and approximate total size.
+// formatGroupTitle builds the label for a digest-based group: a short hash prefix, the file count, and the total size.
 func formatGroupTitle(hash dmap.Digest, count int, totalSize uint64) string {
 	return dupview.FormatGroupTitle(hash, dmap.MatchInfo{Type: dmap.MatchContent, Key: fmt.Sprintf("%x", hash)}, count, totalSize)
 }

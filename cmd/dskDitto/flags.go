@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/jdefrancesco/dskDitto/internal/fuzzy"
@@ -15,7 +16,7 @@ func init() {
 
 	// Custom help message
 	flag.Usage = func() {
-		showHeader(false)
+		showHeader(!helpColorEnabled())
 		fmt.Fprintf(os.Stderr, "Usage: dskDitto [options] PATHS\n\n")
 		printFlagHelpTable()
 	}
@@ -116,17 +117,53 @@ func intFlag(long, short string, def int, usage string, category flagCategory) *
 	return p
 }
 
+// noColorEnvVar is the cross-tool convention for turning color off
+// (https://no-color.org): any non-empty value disables color.
+const noColorEnvVar = "NO_COLOR"
+
+// colorsDisabled reports whether all color output is off, via --no-color or
+// a non-empty NO_COLOR.
+func colorsDisabled(opts commandOptions, noColorEnv string) bool {
+	return opts.noColor || noColorEnv != ""
+}
+
 // helpColorEnabled reports whether --help output should use pterm styling.
-// It scans the raw args directly (rather than a parsed flag) so the decision
-// doesn't depend on --color-safe appearing before --help on the command line.
-// pterm still auto-strips ANSI codes on non-TTY output or when NO_COLOR is set.
 func helpColorEnabled() bool {
-	for _, arg := range os.Args[1:] {
-		if arg == "--color-safe" {
+	return helpColorEnabledFor(os.Args[1:], os.Getenv(noColorEnvVar))
+}
+
+// helpColorEnabledFor scans the raw args rather than parsed flags, because
+// --help is handled while flags are still being parsed, so --color-safe or
+// --no-color may not have been seen yet. pterm forces color on by default, so
+// this check is what keeps --help plain.
+func helpColorEnabledFor(args []string, noColorEnv string) bool {
+	if noColorEnv != "" {
+		return false
+	}
+	for _, arg := range args {
+		if boolFlagSet(arg, "color-safe") || boolFlagSet(arg, "no-color") {
 			return false
 		}
 	}
 	return true
+}
+
+// boolFlagSet reports whether arg switches on the boolean flag name, in any
+// spelling Go's flag package accepts: -name, --name, -name=true, --name=1.
+func boolFlagSet(arg, name string) bool {
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-")
+	if trimmed == arg {
+		return false
+	}
+	flagName, value, hasValue := strings.Cut(trimmed, "=")
+	if flagName != name {
+		return false
+	}
+	if !hasValue {
+		return true
+	}
+	on, err := strconv.ParseBool(value)
+	return err == nil && on
 }
 
 func formatFlagOption(m flagMeta) string {
@@ -207,6 +244,7 @@ type commandOptions struct {
 	timeOnly           bool
 	gui                bool
 	colorSafe          bool
+	noColor            bool
 	noConfirm          bool
 	minFileSize        string
 	maxFileSize        string
@@ -260,6 +298,7 @@ func parseOptions() commandOptions {
 		flTimeOnly    = boolFlag("time-only", "", false, "Use to show only the time taken to scan directory for duplicates.", catGeneral)
 		flGui         = boolFlag("gui", "g", false, "Review results in an interactive raylib GUI (requires a GUI build).", catGeneral)
 		flColorSafe   = boolFlag("color-safe", "", false, "Use a conservative ANSI-safe color palette for the TUI/help output (for terminals with problematic color rendering).", catGeneral)
+		flNoColor     = boolFlag("no-color", "", false, "Disable all colors (same as setting NO_COLOR). Set DSKDITTO_COLORS to choose your own TUI colors instead.", catGeneral)
 		flNoConfirm   = boolFlag("no-confirm", "y", false, "Do not ask for confirmation codes before interactive delete/link/reflink actions.", catGeneral)
 
 		// Filtering & Scanning
@@ -336,6 +375,7 @@ func parseOptions() commandOptions {
 		timeOnly:           *flTimeOnly,
 		gui:                *flGui,
 		colorSafe:          *flColorSafe,
+		noColor:            *flNoColor,
 		noConfirm:          *flNoConfirm,
 		minFileSize:        *flMinFileSize,
 		maxFileSize:        *flMaxFileSize,

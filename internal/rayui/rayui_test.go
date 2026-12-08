@@ -15,15 +15,15 @@ import (
 )
 
 func TestFooterHelpWidthBuckets(t *testing.T) {
-	if got := footerHelp(800); got != "arrows navigate | space marks | d delete | shift+L link | q exits" {
+	if got := footerHelp(800); got != "arrows navigate | home/end jump | space marks | d delete | shift+L link | shift+R reflink | q exits" {
 		t.Fatalf("unexpected narrow footer help: %q", got)
 	}
 
-	if got := footerHelp(1000); got != "jk arrows navigate | enter folds | space marks | a mark all | u clear | d delete | q exits" {
+	if got := footerHelp(1000); got != "jk arrows navigate | home/end jump | enter folds | space marks | a mark all | u clear | d delete | q exits" {
 		t.Fatalf("unexpected medium footer help: %q", got)
 	}
 
-	if got := footerHelp(1400); got != "jk arrows navigate | enter folds | space/m mark | a mark all | u clear | d delete | shift+L link | q exits" {
+	if got := footerHelp(1400); got != "jk arrows navigate | home/end jump | enter folds | space/m mark | a mark all | u clear | d delete | shift+L link | shift+R reflink | q exits" {
 		t.Fatalf("unexpected wide footer help: %q", got)
 	}
 }
@@ -49,36 +49,22 @@ func TestTruncateMeasuredText(t *testing.T) {
 	}
 }
 
-func TestFormatCompactGroupTitleAndHashPrefix(t *testing.T) {
+func TestHashPrefixMatchesTUIShortHash(t *testing.T) {
 	group := &dupview.Group{
 		Hash: dmap.Digest{
 			0x00, 0x11, 0x22, 0x33,
 			0x44, 0x55, 0x66, 0x77,
-			0x88, 0x99, 0xaa, 0xbb,
-			0xcc, 0xdd, 0xee, 0xff,
 		},
-		Files: []*dupview.FileEntry{
-			{Path: "/tmp/a"},
-			{Path: "/tmp/b"},
-			{Path: "/tmp/c"},
-		},
-		TotalSz: 3 * 1024,
 	}
 
-	prefix := hashPrefix(group)
-	if len(prefix) != 16 {
-		t.Fatalf("expected 16-char hash prefix, got %q", prefix)
+	if got, want := hashPrefix(group), "0011223"; got != want {
+		t.Fatalf("hashPrefix = %q, want %q", got, want)
 	}
-
-	title := formatCompactGroupTitle(group)
-	if !strings.Contains(title, prefix) {
-		t.Fatalf("expected title to contain hash prefix %q, got %q", prefix, title)
+	if got, want := groupKeyText(group), "0011223"; got != want {
+		t.Fatalf("groupKeyText = %q, want %q", got, want)
 	}
-	if !strings.Contains(title, "3 files") {
-		t.Fatalf("expected title to include file count, got %q", title)
-	}
-	if !strings.Contains(title, "3.00 KiB") {
-		t.Fatalf("expected title to include human size, got %q", title)
+	if got := hashPrefix(nil); got != "" {
+		t.Fatalf("hashPrefix(nil) = %q, want empty", got)
 	}
 }
 

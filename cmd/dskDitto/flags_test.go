@@ -63,3 +63,71 @@ func TestParseCompletionOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestParseNoColorOption(t *testing.T) {
+	originalFlags, originalRegistry, originalArgs := flag.CommandLine, flagRegistry, os.Args
+	t.Cleanup(func() {
+		flag.CommandLine, flagRegistry, os.Args = originalFlags, originalRegistry, originalArgs
+	})
+
+	for _, tt := range []struct {
+		args []string
+		want bool
+	}{
+		{args: nil, want: false},
+		{args: []string{"--no-color"}, want: true},
+		{args: []string{"--no-color=false"}, want: false},
+	} {
+		flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
+		flagRegistry = nil
+		os.Args = append([]string{"dskDitto"}, tt.args...)
+		if got := parseOptions().noColor; got != tt.want {
+			t.Fatalf("args %v: noColor = %v, want %v", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestColorsDisabled(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		flag       bool
+		noColorEnv string
+		want       bool
+	}{
+		{name: "default", want: false},
+		{name: "flag", flag: true, want: true},
+		{name: "NO_COLOR set", noColorEnv: "1", want: true},
+		{name: "NO_COLOR empty is ignored", noColorEnv: "", want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := colorsDisabled(commandOptions{noColor: tt.flag}, tt.noColorEnv); got != tt.want {
+				t.Fatalf("colorsDisabled = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHelpColorEnabledFor(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		args       []string
+		noColorEnv string
+		want       bool
+	}{
+		{name: "default", args: []string{"--help"}, want: true},
+		{name: "color-safe", args: []string{"--color-safe", "--help"}, want: false},
+		{name: "no-color after help", args: []string{"--help", "--no-color"}, want: false},
+		{name: "NO_COLOR", args: []string{"--help"}, noColorEnv: "1", want: false},
+		{name: "single-dash no-color", args: []string{"-help", "-no-color"}, want: false},
+		{name: "single-dash color-safe", args: []string{"-color-safe", "-h"}, want: false},
+		{name: "explicit true", args: []string{"--no-color=true", "--help"}, want: false},
+		{name: "explicit false keeps color", args: []string{"--no-color=false", "--help"}, want: true},
+		{name: "similar flag name is not a match", args: []string{"--no-colorx", "--help"}, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := helpColorEnabledFor(tt.args, tt.noColorEnv); got != tt.want {
+				t.Fatalf("helpColorEnabledFor = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

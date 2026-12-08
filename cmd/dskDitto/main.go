@@ -112,11 +112,9 @@ func main() {
 		}
 	}
 
-	// Turn off default color scheme. This flag can be used when users terminal color pallete isn't
-	// compatible with default TUI elements.
-	if opts.colorSafe {
-		ui.EnableSafeColors()
-	}
+	// Apply --no-color/NO_COLOR, --color-safe, DSKDITTO_COLORS and LS_COLORS
+	// before anything is printed.
+	colorsOff := setupColors(opts)
 
 	// Enable CPU profiling
 	if opts.cpuProfile != "" {
@@ -129,7 +127,7 @@ func main() {
 	}
 
 	if !opts.noBanner {
-		showHeader(opts.colorSafe)
+		showHeader(opts.colorSafe || colorsOff)
 	}
 
 	// Just show version then quit.
@@ -317,6 +315,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+
+	// Walkers run concurrently, so give every group a stable alphabetical order
+	// before anything displays or acts on it. This must run before
+	// FilterToDigest, which moves the --file target to the front of its group.
+	dMap.SortPaths()
 
 	// Stop profiling after this point. Profile data should now be
 	// written to disk.
