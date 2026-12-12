@@ -22,30 +22,40 @@ type plannedMutation struct {
 	affected   []*FileEntry
 }
 
+// ApplyMarked deletes, symlinks or reflinks the marked files. Groups that would
+// be left without a copy on disk are skipped first (see protectLastCopies).
 func ApplyMarked(groups []*Group, action Action, opts ApplyOptions) (string, error) {
-	if opts.BackupPath == "" {
-		switch action {
-		case ActionLink:
-			return LinkMarked(groups), nil
-		case ActionReflink:
-			return ReflinkMarked(groups), nil
-		default:
-			return DeleteMarked(groups), nil
-		}
-	}
-	if opts.HashAlgorithm == "" {
+	if opts.BackupPath != "" && opts.HashAlgorithm == "" {
 		return "", fmt.Errorf("backup manifest requires a hash algorithm")
+	}
+
+	skipped := protectLastCopies(groups)
+	if opts.BackupPath == "" {
+		return withSkipNote(applyWithoutBackup(groups, action), skipped), nil
 	}
 
 	plan, entries, err := buildMutationPlan(groups, action, opts.HashAlgorithm)
 	if err != nil {
 		return "", err
 	}
-	if err := manifest.AppendUnique(opts.BackupPath, entries); err != nil {
-		return "", fmt.Errorf("write restore manifest %s: %w", opts.BackupPath, err)
+	if len(entries) > 0 {
+		if err := manifest.AppendUnique(opts.BackupPath, entries); err != nil {
+			return "", fmt.Errorf("write restore manifest %s: %w", opts.BackupPath, err)
+		}
 	}
 
-	return executeMutationPlan(plan), nil
+	return withSkipNote(executeMutationPlan(plan), skipped), nil
+}
+
+func applyWithoutBackup(groups []*Group, action Action) string {
+	switch action {
+	case ActionLink:
+		return LinkMarked(groups)
+	case ActionReflink:
+		return ReflinkMarked(groups)
+	default:
+		return DeleteMarked(groups)
+	}
 }
 
 func buildMutationPlan(groups []*Group, action Action, algo dfs.HashAlgorithm) ([]plannedMutation, []manifest.Entry, error) {
@@ -59,7 +69,7 @@ func buildMutationPlan(groups []*Group, action Action, algo dfs.HashAlgorithm) (
 			continue
 		}
 
-		target := survivingTarget(group)
+		target := survivorOnDisk(group)
 		if target == nil {
 			return nil, nil, fmt.Errorf("group %q has no surviving canonical file for backup", group.Title)
 		}
@@ -97,20 +107,6 @@ func markedActionEntries(group *Group) []*FileEntry {
 		entries = append(entries, entry)
 	}
 	return entries
-}
-
-func survivingTarget(group *Group) *FileEntry {
-	if group == nil {
-		return nil
-	}
-
-	for _, entry := range group.Files {
-		if entry == nil || entry.Status == FileStatusDeleted || entry.Marked {
-			continue
-		}
-		return entry
-	}
-	return nil
 }
 
 func executeMutationPlan(plan []plannedMutation) string {

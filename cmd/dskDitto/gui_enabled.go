@@ -8,8 +8,8 @@ import (
 	"github.com/jdefrancesco/dskDitto/internal/rayui"
 )
 
-func launchGUI(dMap *dmap.Dmap, applyOptions dupview.ApplyOptions) error {
-	rayui.Launch(dMap, applyOptions)
+func launchGUI(dMap *dmap.Dmap, viewOptions dupview.Options, applyOptions dupview.ApplyOptions) error {
+	rayui.Launch(dMap, viewOptions, applyOptions)
 	return nil
 }
 

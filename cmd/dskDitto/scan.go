@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -11,8 +12,6 @@ import (
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
 	"github.com/jdefrancesco/dskDitto/internal/dsklog"
 	"github.com/jdefrancesco/dskDitto/internal/dwalk"
-
-	"github.com/pterm/pterm"
 )
 
 // scanSettings contains mode-specific settings resolved before walking files.
@@ -53,9 +52,9 @@ func scanFiles(ctx context.Context, dMap *dmap.Dmap, settings scanSettings) (sca
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	tickC := tick.C
-	infoSpinner, _ := pterm.DefaultSpinner.Start()
-	defer infoSpinner.Stop()
-	updateProgress := func(msg string) { infoSpinner.UpdateText(msg) }
+	progress := startProgress(os.Stderr, isTerminal(os.Stderr))
+	defer progress.stop()
+	updateProgress := progress.update
 
 	// First collect cheap file metadata. Hashing waits until after this pass so
 	// unique file sizes never touch the expensive content path.

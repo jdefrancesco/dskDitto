@@ -7,8 +7,6 @@ import (
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
 	"github.com/jdefrancesco/dskDitto/internal/dwalk"
 	"github.com/jdefrancesco/dskDitto/internal/fuzzy"
-
-	"github.com/pterm/pterm"
 )
 
 // addFuzzyContentGroups converts walk candidates into fuzzy groups and records them in dMap.
@@ -49,7 +47,7 @@ func addFuzzyContentGroups(
 		return 0, res.Processed, res.Skipped, err
 	}
 	if res.CandidatesTruncated > 0 {
-		pterm.Warning.Printf(
+		warnMsg.Printf(
 			"Fuzzy grouping limited to %d files (%d dropped). Use --fuzzy-max-candidates to adjust or add filters (--min-size, --fuzzy-same-ext) to reduce the candidate set.\n",
 			maxCandidates, res.CandidatesTruncated,
 		)

@@ -16,7 +16,7 @@ func init() {
 
 	// Custom help message
 	flag.Usage = func() {
-		showHeader(!helpColorEnabled())
+		showHeader(os.Stderr, !helpColorEnabled())
 		fmt.Fprintf(os.Stderr, "Usage: dskDitto [options] PATHS\n\n")
 		printFlagHelpTable()
 	}
@@ -236,7 +236,8 @@ func (s *stringListFlag) Set(value string) error {
 
 // commandOptions contains the parsed command-line settings.
 type commandOptions struct {
-	noBanner           bool
+	banner             bool
+	stats              bool
 	showVersion        bool
 	completionShell    string
 	completionSet      bool
@@ -246,6 +247,7 @@ type commandOptions struct {
 	colorSafe          bool
 	noColor            bool
 	noConfirm          bool
+	noAutoMark         bool
 	minFileSize        string
 	maxFileSize        string
 	allSizes           bool
@@ -291,7 +293,7 @@ func parseOptions() commandOptions {
 	// printFlagHelpTable for how these are grouped and rendered in --help.
 	var (
 		// General
-		flNoBanner    = boolFlag("no-banner", "", false, "Do not show the dskDitto banner.", catGeneral)
+		flBanner      = boolFlag("banner", "", false, "Show the dskDitto banner before scanning.", catGeneral)
 		flShowVersion = boolFlag("version", "v", false, "Display version and exit.", catGeneral)
 		flCompletion  = stringFlag("completion", "", "", "Print a completion script for `shell` (bash or zsh) and exit.", catGeneral)
 		flCpuProfile  = stringFlag("profile", "", "", "Write CPU profile to `file` for analysis.", catGeneral)
@@ -300,6 +302,7 @@ func parseOptions() commandOptions {
 		flColorSafe   = boolFlag("color-safe", "", false, "Use a conservative ANSI-safe color palette for the TUI/help output (for terminals with problematic color rendering).", catGeneral)
 		flNoColor     = boolFlag("no-color", "", false, "Disable all colors (same as setting NO_COLOR). Set DSKDITTO_COLORS to choose your own TUI colors instead.", catGeneral)
 		flNoConfirm   = boolFlag("no-confirm", "y", false, "Do not ask for confirmation codes before interactive delete/link/reflink actions.", catGeneral)
+		flNoAutoMark  = boolFlag("no-auto-mark", "", false, "Start the TUI/GUI with nothing marked instead of all but one copy per group.", catGeneral)
 
 		// Filtering & Scanning
 		flMinFileSize    = stringFlag("min-size", "", "", "Skip files smaller than this `size` (supports suffixes like 512K, 5MiB).", catFilter)
@@ -343,6 +346,7 @@ func parseOptions() commandOptions {
 		// Output & Export
 		flTextOutput  = boolFlag("text", "t", false, "Dump results in grep/text friendly format. Useful for scripting.", catOutput)
 		flShowBullets = boolFlag("bullet", "b", false, "Show duplicates as formatted bullet list.", catOutput)
+		flStats       = boolFlag("stats", "", false, "Print scan statistics (files scanned and hashed, time taken) to stderr.", catOutput)
 		flCSVOut      = stringFlag("csv-out", "", "", "Write duplicate groups to the specified CSV `file`.", catOutput)
 		flJSONOut     = stringFlag("json-out", "", "", "Write duplicate groups to the specified JSON `file`.", catOutput)
 		flDetectFS    = stringFlag("fs-detect", "", "", "Detect filesystem in use by specified `path`.", catOutput)
@@ -357,6 +361,10 @@ func parseOptions() commandOptions {
 	flag.Var(&flExcludePaths, "exclude", "Exclude a `path` from scanning (repeatable).")
 	flag.Var(&flExcludePaths, "x", "Exclude a `path` from scanning (repeatable).")
 	registerFlag("x", "exclude", catFilter)
+	// The banner is now off unless --banner is given. --no-banner is still
+	// accepted so existing scripts keep working, but it is left out of the
+	// registry and so out of --help and shell completion.
+	flag.Bool("no-banner", false, "Deprecated: the banner is off unless --banner is given.")
 	flag.Parse()
 
 	completionRequested := false
@@ -367,7 +375,8 @@ func parseOptions() commandOptions {
 	})
 
 	return commandOptions{
-		noBanner:           *flNoBanner,
+		banner:             *flBanner,
+		stats:              *flStats,
 		showVersion:        *flShowVersion,
 		completionShell:    *flCompletion,
 		completionSet:      completionRequested,
@@ -377,6 +386,7 @@ func parseOptions() commandOptions {
 		colorSafe:          *flColorSafe,
 		noColor:            *flNoColor,
 		noConfirm:          *flNoConfirm,
+		noAutoMark:         *flNoAutoMark,
 		minFileSize:        *flMinFileSize,
 		maxFileSize:        *flMaxFileSize,
 		allSizes:           *flAllSizes,

@@ -31,3 +31,22 @@ func TestProcessResultsStopsWhenBackupFails(t *testing.T) {
 		t.Fatalf("output should not be written after backup failure; stat error: %v", err)
 	}
 }
+
+func TestViewOptionsFollowsNoAutoMark(t *testing.T) {
+	tests := []struct {
+		name string
+		opts commandOptions
+		want bool
+	}{
+		{name: "auto-mark by default", opts: commandOptions{}, want: false},
+		{name: "--no-auto-mark leaves files unmarked", opts: commandOptions{noAutoMark: true}, want: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := viewOptions(tc.opts).SkipAutoMark; got != tc.want {
+				t.Fatalf("SkipAutoMark = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

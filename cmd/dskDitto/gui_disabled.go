@@ -13,7 +13,7 @@ func validateGUIBuild() error {
 	return guiUnavailableError()
 }
 
-func launchGUI(_ *dmap.Dmap, _ dupview.ApplyOptions) error {
+func launchGUI(_ *dmap.Dmap, _ dupview.Options, _ dupview.ApplyOptions) error {
 	return guiUnavailableError()
 }
 

@@ -17,8 +17,6 @@ import (
 	"github.com/jdefrancesco/dskDitto/internal/manifest"
 	"github.com/jdefrancesco/dskDitto/internal/ui"
 	"github.com/jdefrancesco/dskDitto/pkg/utils"
-
-	"github.com/pterm/pterm"
 )
 
 // signalHandler will handle SIGINT and others in order to
@@ -126,8 +124,8 @@ func main() {
 		pprof.StartCPUProfile(f)
 	}
 
-	if !opts.noBanner {
-		showHeader(opts.colorSafe || colorsOff)
+	if opts.banner {
+		showHeader(os.Stderr, opts.colorSafe || colorsOff)
 	}
 
 	// Just show version then quit.
@@ -135,8 +133,6 @@ func main() {
 		showVersion()
 		os.Exit(0)
 	}
-
-	fmt.Printf("[!] Press CTRL+C to stop dskDitto at any time.\n")
 
 	if opts.detectFS != "" {
 		fs, err := dfs.DetectFilesystem(".")
@@ -163,7 +159,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "restore failed: %v\n", err)
 			os.Exit(1)
 		}
-		pterm.Success.Printf("Restore completed from manifest %s.\n", opts.restoreFile)
+		successMsg.Printf("Restore completed from manifest %s.\n", opts.restoreFile)
 		os.Exit(0)
 	}
 
@@ -182,7 +178,7 @@ func main() {
 
 		minFileSize = int64(value) // #nosec G115 -- bounds checked above
 		if minFileSize > 0 {
-			fmt.Printf("Skipping files smaller than: ~ %s.\n", utils.DisplaySize(uint64(minFileSize)))
+			fmt.Fprintf(os.Stderr, "Skipping files smaller than: ~ %s.\n", utils.DisplaySize(uint64(minFileSize)))
 		}
 		dsklog.Dlogger.Debugf("Min file size set to %d bytes.\n", minFileSize)
 	}
@@ -194,9 +190,9 @@ func main() {
 	}
 	if opts.allSizes || opts.maxFileSize != "" {
 		if maxFileSize > 0 {
-			fmt.Printf("Skipping files larger than: %s (%d bytes).\n", utils.DisplaySize(uint64(maxFileSize)), maxFileSize)
+			fmt.Fprintf(os.Stderr, "Skipping files larger than: %s (%d bytes).\n", utils.DisplaySize(uint64(maxFileSize)), maxFileSize)
 		} else {
-			fmt.Printf("No maximum file size limit configured.\n")
+			fmt.Fprintln(os.Stderr, "No maximum file size limit configured.")
 		}
 	}
 	dsklog.Dlogger.Debugf("Max file size set to %d bytes.\n", maxFileSize)
@@ -239,26 +235,26 @@ func main() {
 			fmt.Fprintf(os.Stderr, "%v\n", prepErr)
 			os.Exit(1)
 		}
-		pterm.Info.Printf("Searching for duplicates of %s\n", singleTarget.filePath)
+		infoMsg.Printf("Searching for duplicates of %s\n", singleTarget.filePath)
 	}
 	singleFileMode := singleTarget != nil
 	if fuzzyMode {
-		pterm.Info.Printf("Searching for near-duplicate file content (threshold >= %d%%)\n", opts.fuzzyThreshold)
+		infoMsg.Printf("Searching for near-duplicate file content (threshold >= %d%%)\n", opts.fuzzyThreshold)
 		if opts.fuzzySameExt {
-			pterm.Info.Println("Fuzzy mode extension filter enabled")
+			infoMsg.Println("Fuzzy mode extension filter enabled")
 		}
 		if fuzzyMinFileSize > 0 {
-			pterm.Info.Printf("Fuzzy mode skipping files smaller than %s (use --fuzzy-min-size 0 to disable)\n", utils.DisplaySize(uint64(fuzzyMinFileSize)))
+			infoMsg.Printf("Fuzzy mode skipping files smaller than %s (use --fuzzy-min-size 0 to disable)\n", utils.DisplaySize(uint64(fuzzyMinFileSize)))
 		}
 	}
 	if shallowMode && !fuzzyMode {
 		if shallowTargetName != "" {
-			pterm.Info.Printf("Searching for shallow duplicates named %s\n", shallowTargetName)
+			infoMsg.Printf("Searching for shallow duplicates named %s\n", shallowTargetName)
 			if shallowTargetIsHidden(shallowTargetName) && !opts.includeHidden {
-				pterm.Info.Println("Including hidden files and directories for hidden shallow target")
+				infoMsg.Println("Including hidden files and directories for hidden shallow target")
 			}
 		} else {
-			pterm.Info.Println("Searching for shallow duplicates by exact file name")
+			infoMsg.Println("Searching for shallow duplicates by exact file name")
 		}
 	}
 
@@ -270,14 +266,14 @@ func main() {
 	// Dmap stores duplicate file information. Failure is fatal.
 	minDups := opts.minDups
 	if minDups < 2 {
-		pterm.Error.Printf("Duplicate threshold %d is invalid; --dups must be >= 2\n", minDups)
+		errorMsg.Printf("Duplicate threshold %d is invalid; --dups must be >= 2\n", minDups)
 		os.Exit(1)
 	}
 
 	// If we remove a set of duplicates keep at least this amount.
 	keepCount := opts.keep
 	if keepCount != 0 {
-		pterm.Info.Printf("Keep count set; will leave %d files at least\n", keepCount)
+		infoMsg.Printf("Keep count set; will leave %d files at least\n", keepCount)
 	}
 
 	// Hold app config.
@@ -325,32 +321,34 @@ func main() {
 	// written to disk.
 	pprof.StopCPUProfile()
 
-	showScanSummary(stats, fuzzyMode, shallowMode)
+	if scanSummaryWanted(opts) {
+		writeScanSummary(os.Stderr, stats, fuzzyMode, shallowMode)
+	}
 
 	if fuzzyMode {
 		if dMap.IsEmpty() {
-			pterm.Info.Println("No near-duplicate file-content matches found in the provided paths.")
+			infoMsg.Println("No near-duplicate file-content matches found in the provided paths.")
 			os.Exit(0)
 		}
 	} else if singleFileMode {
 		dupCount := dMap.FilterToDigest(singleTarget.digest, singleTarget.filePath)
 		if dupCount == 0 {
 			if singleFileTargetIsHidden(singleTarget.filePath) {
-				pterm.Info.Printf("No exact duplicates of %s found in the provided paths. Hidden file targets are matched by content; use --name-only or --file-shallow if you want same-name matching.\n", singleTarget.filePath)
+				infoMsg.Printf("No exact duplicates of %s found in the provided paths. Hidden file targets are matched by content; use --name-only or --file-shallow if you want same-name matching.\n", singleTarget.filePath)
 			} else {
-				pterm.Info.Printf("No duplicates of %s found in the provided paths.\n", singleTarget.filePath)
+				infoMsg.Printf("No duplicates of %s found in the provided paths.\n", singleTarget.filePath)
 			}
 			os.Exit(0)
 		}
-		pterm.Info.Printf("Found %d duplicate(s) of %s.\n", dupCount, singleTarget.filePath)
+		infoMsg.Printf("Found %d duplicate(s) of %s.\n", dupCount, singleTarget.filePath)
 	}
 	if !fuzzyMode && shallowTargetName != "" {
 		files, _ := dMap.Get(dmap.NameDigest(shallowTargetName))
 		if len(files) == 0 {
-			pterm.Info.Printf("No shallow duplicates named %s found in the provided paths.\n", shallowTargetName)
+			infoMsg.Printf("No shallow duplicates named %s found in the provided paths.\n", shallowTargetName)
 			os.Exit(0)
 		}
-		pterm.Info.Printf("Found %d file(s) named %s.\n", len(files), shallowTargetName)
+		infoMsg.Printf("Found %d file(s) named %s.\n", len(files), shallowTargetName)
 	}
 
 	if err := processResults(dMap, opts, hashAlgo); err != nil {

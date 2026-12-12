@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
+	"github.com/jdefrancesco/dskDitto/internal/dsklog"
 	"github.com/jdefrancesco/dskDitto/internal/dupview"
 )
 
@@ -53,14 +54,17 @@ func TestStartConfirmationPromptUsesSafePromptByDefault(t *testing.T) {
 func TestStartConfirmationPromptSkipsPromptWhenConfigured(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "marked.txt")
-	if err := os.WriteFile(path, []byte("delete me"), 0o644); err != nil {
-		t.Fatalf("write temp file: %v", err)
+	keeper := filepath.Join(dir, "keeper.txt")
+	for _, p := range []string{path, keeper} {
+		if err := os.WriteFile(p, []byte("delete me"), 0o644); err != nil {
+			t.Fatalf("write temp file: %v", err)
+		}
 	}
 
 	m := &model{
 		mode: modeTree,
 		groups: []*dupview.Group{
-			{Files: []*dupview.FileEntry{{Path: path, Marked: true}}},
+			{Files: []*dupview.FileEntry{{Path: keeper}, {Path: path, Marked: true}}},
 		},
 		applyOptions: dupview.ApplyOptions{SkipConfirm: true},
 	}
@@ -210,7 +214,9 @@ func TestMarkKeyAdvancesCursorToNextEntry(t *testing.T) {
 		{name: "m on file moves to next file", key: "m", cursor: 1, wantCursor: 2, wantMarked: true, group: 0, file: 0},
 		{name: "space on file moves to next file", key: " ", cursor: 1, wantCursor: 2, wantMarked: true, group: 0, file: 0},
 		{name: "last file in group moves to next group", key: "m", cursor: 2, wantCursor: 3, wantMarked: true, group: 0, file: 1},
-		{name: "m on group header does not move", key: "m", cursor: 0, wantCursor: 0, wantMarked: false, group: 0, file: 0},
+		{name: "m on group header marks the group and moves to the next group", key: "m", cursor: 0, wantCursor: 3, wantMarked: true, group: 0, file: 1},
+		{name: "m on group header keeps the first copy", key: "m", cursor: 0, wantCursor: 3, wantMarked: false, group: 0, file: 0},
+		{name: "group with one copy left is not marked and cursor stays", key: "m", cursor: 3, wantCursor: 3, wantMarked: false, group: 1, file: 0},
 		{name: "deleted entry is not toggled and cursor stays", key: "m", cursor: 5, wantCursor: 5, wantMarked: false, group: 1, file: 1},
 	}
 
@@ -256,20 +262,116 @@ func TestEffectiveWidthUsesWideTerminalWidth(t *testing.T) {
 	}
 }
 
-func TestFooterMentionsAlphabeticalSortAndGroupControls(t *testing.T) {
-	m := &model{}
+func TestFormatFileStatusSkipped(t *testing.T) {
+	entry := &fileEntry{Path: "/tmp/dup.bin", Status: dupview.FileStatusSkipped, Message: "no other copy would remain"}
 
-	sortText := m.sortHotkeysText()
-	for _, want := range []string{"1 sort by total size", "2 sort by dup count", "3 sort alphabetically", "s cycle"} {
-		if !strings.Contains(sortText, want) {
-			t.Fatalf("expected sort footer %q to contain %q", sortText, want)
+	got := formatFileStatus(entry, 60)
+	if !strings.Contains(got, "SKIPPED: no other copy would remain") {
+		t.Fatalf("expected skipped status with reason, got %q", got)
+	}
+}
+
+func TestMarkKeyOnMarkedGroupHeaderKeepsEveryCopy(t *testing.T) {
+	m := &model{
+		mode: modeTree,
+		groups: []*dupview.Group{
+			{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2", Marked: true}}},
+			{Expanded: false, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2"}}},
+		},
+	}
+	m.rebuildVisibleNodes()
+
+	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" ")})
+
+	if dupview.GroupHasMarks(m.groups[0]) {
+		t.Fatalf("expected the group to keep every copy")
+	}
+	if m.cursor != 3 {
+		t.Fatalf("cursor = %d, want next group header at 3", m.cursor)
+	}
+}
+
+func TestMarkKeyOnLastGroupHeaderKeepsCursor(t *testing.T) {
+	m := &model{
+		mode:   modeTree,
+		groups: []*dupview.Group{{Expanded: false, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}},
+	}
+	m.rebuildVisibleNodes()
+
+	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
+
+	if m.cursor != 0 {
+		t.Fatalf("cursor = %d, want 0", m.cursor)
+	}
+	if !m.groups[0].Files[1].Marked {
+		t.Fatalf("expected the group to be marked")
+	}
+}
+
+func TestMarkAllKeyKeepsOneCopyPerGroup(t *testing.T) {
+	m := &model{
+		mode: modeTree,
+		groups: []*dupview.Group{
+			{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}, {Path: "/a/3"}}},
+			{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2"}}},
+		},
+		deleteResult: "old result",
+	}
+	m.rebuildVisibleNodes()
+
+	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+
+	for i, group := range m.groups {
+		if group.Files[0].Marked {
+			t.Fatalf("group %d: expected the first copy to be kept", i)
+		}
+		for _, entry := range group.Files[1:] {
+			if !entry.Marked {
+				t.Fatalf("group %d: expected %s to be marked", i, entry.Path)
+			}
 		}
 	}
+	if m.deleteResult != "" {
+		t.Fatalf("expected the old result to be cleared, got %q", m.deleteResult)
+	}
+}
 
-	navText := m.instructionsText()
-	for _, want := range []string{"c collapse all", "o open all"} {
-		if !strings.Contains(navText, want) {
-			t.Fatalf("expected navigation footer %q to contain %q", navText, want)
-		}
+func TestGroupLineShowsWhetherTheGroupIsMarked(t *testing.T) {
+	tests := []struct {
+		name    string
+		files   []*dupview.FileEntry
+		want    string
+		notWant string
+	}{
+		{name: "marked group", files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2", Marked: true}}, want: "■", notWant: "□"},
+		{name: "kept group", files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}, want: "□", notWant: "■"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &model{width: 80, groups: []*dupview.Group{{Title: "abc1234 - 2 files - 1 KiB", Files: tc.files}}}
+
+			line := m.renderNodeLine(nodeRef{typ: nodeGroup, group: 0}, false)
+
+			if !strings.Contains(line, tc.want) || strings.Contains(line, tc.notWant) {
+				t.Fatalf("group line %q: want %q and not %q", line, tc.want, tc.notWant)
+			}
+		})
+	}
+}
+
+func TestNewModelHonorsSkipAutoMark(t *testing.T) {
+	dsklog.InitializeDlogger("/dev/null")
+	dMap, err := dmap.NewDmap(2)
+	if err != nil {
+		t.Fatalf("NewDmap: %v", err)
+	}
+	dMap.AddPath(dmap.Digest{0x01}, "/tmp/one")
+	dMap.AddPath(dmap.Digest{0x01}, "/tmp/two")
+
+	m := newModel(dMap, dupview.Options{SkipAutoMark: true}, dupview.ApplyOptions{})
+
+	if got := m.countMarked(); got != 0 {
+		t.Fatalf("marked = %d, want 0", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
 	"github.com/jdefrancesco/dskDitto/internal/dupview"
@@ -19,11 +20,11 @@ func TestFooterHelpWidthBuckets(t *testing.T) {
 		t.Fatalf("unexpected narrow footer help: %q", got)
 	}
 
-	if got := footerHelp(1000); got != "jk arrows navigate | home/end jump | enter folds | space marks | a mark all | u clear | d delete | q exits" {
+	if got := footerHelp(1000); got != "jk arrows navigate | home/end jump | enter folds | space marks | a keep one | u clear | d delete | q exits" {
 		t.Fatalf("unexpected medium footer help: %q", got)
 	}
 
-	if got := footerHelp(1400); got != "jk arrows navigate | home/end jump | enter folds | space/m mark | a mark all | u clear | d delete | shift+L link | shift+R reflink | q exits" {
+	if got := footerHelp(1400); got != "jk arrows navigate | home/end jump | enter folds | space/m mark | a keep one | u clear | d delete | shift+L link | shift+R reflink | q exits" {
 		t.Fatalf("unexpected wide footer help: %q", got)
 	}
 }
@@ -230,14 +231,17 @@ func TestStartConfirmationUsesSafePromptByDefault(t *testing.T) {
 func TestStartConfirmationSkipsPromptWhenConfigured(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "marked.txt")
-	if err := os.WriteFile(path, []byte("delete me"), 0o644); err != nil {
-		t.Fatalf("write temp file: %v", err)
+	keeper := filepath.Join(dir, "keeper.txt")
+	for _, p := range []string{path, keeper} {
+		if err := os.WriteFile(p, []byte("delete me"), 0o644); err != nil {
+			t.Fatalf("write temp file: %v", err)
+		}
 	}
 
 	a := &app{
 		results: &dupview.Model{
 			Groups: []*dupview.Group{
-				{Files: []*dupview.FileEntry{{Path: path, Marked: true}}},
+				{Files: []*dupview.FileEntry{{Path: keeper}, {Path: path, Marked: true}}},
 			},
 		},
 		applyOptions: dupview.ApplyOptions{SkipConfirm: true},
@@ -358,5 +362,255 @@ func TestApplyWheelScrollKeepsCursorStableAtClamp(t *testing.T) {
 	}
 	if got, want := a.cursor, 6; got != want {
 		t.Fatalf("expected cursor to stay put when viewport cannot move, got %d want %d", got, want)
+	}
+}
+
+func TestFileStatusLabelSkipped(t *testing.T) {
+	entry := &dupview.FileEntry{Status: dupview.FileStatusSkipped, Message: "no other copy would remain"}
+
+	if got := fileStatusLabel(entry); got != "SKIPPED: no other copy would remain" {
+		t.Fatalf("fileStatusLabel = %q", got)
+	}
+	if fileStatusColor(entry) == colorMuted {
+		t.Fatalf("skipped files should stand out from pending ones")
+	}
+}
+
+func newMarkTestApp(groups []*dupview.Group) *app {
+	a := &app{
+		results:      &dupview.Model{Groups: groups},
+		layout:       layout{rowHeight: 20, list: rl.NewRectangle(0, 0, 120, 400)},
+		lastClickIdx: -1,
+		lastGroupIdx: -1,
+	}
+	a.rebuildVisibleNodes()
+	return a
+}
+
+func TestToggleMarkAtCursorOnGroupRow(t *testing.T) {
+	groups := []*dupview.Group{
+		{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}},
+		{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2", Marked: true}}},
+	}
+	a := newMarkTestApp(groups)
+	a.results.Result = "old result"
+
+	a.toggleMarkAtCursor()
+
+	if groups[0].Files[0].Marked || !groups[0].Files[1].Marked {
+		t.Fatalf("expected all but the first copy to be marked")
+	}
+	if a.cursor != 3 {
+		t.Fatalf("cursor = %d, want next group row 3", a.cursor)
+	}
+	if a.results.Result != "" {
+		t.Fatalf("expected the old result to be cleared")
+	}
+
+	a.toggleMarkAtCursor()
+
+	if dupview.GroupHasMarks(groups[1]) {
+		t.Fatalf("expected the second group to keep every copy")
+	}
+	if a.cursor != 3 {
+		t.Fatalf("cursor = %d, want it to stay on the last group row", a.cursor)
+	}
+}
+
+func TestToggleMarkAtCursorOnFileRow(t *testing.T) {
+	groups := []*dupview.Group{{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}}
+	a := newMarkTestApp(groups)
+	a.cursor = 1
+
+	a.toggleMarkAtCursor()
+
+	if !groups[0].Files[0].Marked {
+		t.Fatalf("expected the file under the cursor to be marked")
+	}
+}
+
+func TestMarkButtonKeepsOneCopyPerGroup(t *testing.T) {
+	groups := []*dupview.Group{
+		{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}, {Path: "/a/3"}}},
+		{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2"}}},
+	}
+	a := newMarkTestApp(groups)
+
+	a.handleButton("mark")
+
+	for i, group := range groups {
+		if group.Files[0].Marked {
+			t.Fatalf("group %d: expected the first copy to be kept", i)
+		}
+		for _, entry := range group.Files[1:] {
+			if !entry.Marked {
+				t.Fatalf("group %d: expected %s to be marked", i, entry.Path)
+			}
+		}
+	}
+}
+
+func TestMarkColumnHit(t *testing.T) {
+	tests := []struct {
+		name    string
+		typ     nodeType
+		offsetX float32
+		want    bool
+	}{
+		{name: "group box", typ: nodeGroup, offsetX: 40, want: true},
+		{name: "group chevron", typ: nodeGroup, offsetX: 18, want: false},
+		{name: "group title", typ: nodeGroup, offsetX: 90, want: false},
+		{name: "file box", typ: nodeFile, offsetX: 40, want: true},
+		{name: "file path", typ: nodeFile, offsetX: 90, want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := markColumnHit(tc.typ, tc.offsetX); got != tc.want {
+				t.Fatalf("markColumnHit(%v, %v) = %v, want %v", tc.typ, tc.offsetX, got, tc.want)
+			}
+		})
+	}
+}
+
+func writeTestFiles(t *testing.T, names ...string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	paths := make([]string, len(names))
+	for i, name := range names {
+		paths[i] = filepath.Join(dir, name)
+		if err := os.WriteFile(paths[i], []byte(name), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	return paths
+}
+
+func testGroup(hash byte, paths ...string) *dupview.Group {
+	group := &dupview.Group{Hash: dmap.Digest{hash}, Expanded: true}
+	for _, path := range paths {
+		group.Files = append(group.Files, &dupview.FileEntry{Path: path})
+	}
+	return group
+}
+
+// finishRefresh waits for the background check and applies its result, as
+// the frame loop would.
+func finishRefresh(t *testing.T, a *app) {
+	t.Helper()
+	if a.refreshDone == nil {
+		t.Fatalf("expected a refresh to be running")
+	}
+	select {
+	case done := <-a.refreshDone:
+		a.applyRefresh(done)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("refresh did not finish")
+	}
+}
+
+func TestRefreshDropsFilesThatNoLongerExist(t *testing.T) {
+	paths := writeTestFiles(t, "a1", "a2", "a3", "b1", "b2")
+	a := newMarkTestApp([]*dupview.Group{testGroup(1, paths[0], paths[1], paths[2]), testGroup(2, paths[3], paths[4])})
+	a.results.MinDuplicates = 2
+	for _, gone := range []string{paths[2], paths[4]} {
+		if err := os.Remove(gone); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+	}
+
+	a.startRefresh(true)
+	finishRefresh(t, a)
+
+	if len(a.results.Groups) != 1 || len(a.results.Groups[0].Files) != 2 {
+		t.Fatalf("expected one group with two files, got %d groups", len(a.results.Groups))
+	}
+	if want := "2 files no longer exist; removed 1 group."; a.results.Result != want {
+		t.Fatalf("result = %q, want %q", a.results.Result, want)
+	}
+	if a.refreshDone != nil {
+		t.Fatalf("expected the refresh to be finished")
+	}
+}
+
+func TestRefreshKeepsTheCursorOnTheSameFile(t *testing.T) {
+	paths := writeTestFiles(t, "a1", "a2", "b1", "b2")
+	a := newMarkTestApp([]*dupview.Group{testGroup(1, paths[0], paths[1]), testGroup(2, paths[2], paths[3])})
+	a.cursor = 5 // b2
+	if err := os.Remove(paths[0]); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	a.startRefresh(true)
+	finishRefresh(t, a)
+
+	node := a.currentNode()
+	if node == nil || node.typ != nodeFile || a.results.Groups[node.group].Files[node.file].Path != paths[3] {
+		t.Fatalf("expected the cursor to stay on %s, cursor=%d", paths[3], a.cursor)
+	}
+}
+
+func TestRefreshIsNotStartedTwiceOrDuringConfirmation(t *testing.T) {
+	a := newMarkTestApp([]*dupview.Group{testGroup(1, "/a", "/b")})
+	a.startRefresh(false)
+	running := a.refreshDone
+
+	a.startRefresh(true)
+	if a.refreshDone != running {
+		t.Fatalf("expected the running refresh to be kept")
+	}
+	finishRefresh(t, a)
+
+	a.mode = modeConfirm
+	a.startRefresh(true)
+	if a.refreshDone != nil {
+		t.Fatalf("expected no refresh while the confirmation prompt is open")
+	}
+}
+
+func TestRefreshButtonStartsARefresh(t *testing.T) {
+	a := newMarkTestApp([]*dupview.Group{testGroup(1, "/a", "/b")})
+
+	a.handleButton("refresh")
+
+	finishRefresh(t, a)
+}
+
+func TestRegainingFocusStartsARefresh(t *testing.T) {
+	a := newMarkTestApp([]*dupview.Group{testGroup(1, "/a", "/b")})
+	a.focused = true
+
+	a.noteFocus(true)
+	if a.refreshDone != nil {
+		t.Fatalf("expected no refresh while focus is unchanged")
+	}
+
+	a.noteFocus(false)
+	a.noteFocus(true)
+	finishRefresh(t, a)
+}
+
+func TestFocusDuringConfirmationRefreshesAfterwards(t *testing.T) {
+	a := newMarkTestApp([]*dupview.Group{testGroup(1, "/a", "/b")})
+	a.mode = modeConfirm
+
+	a.noteFocus(true)
+	if a.refreshDone != nil {
+		t.Fatalf("expected no refresh while the confirmation is open")
+	}
+
+	a.mode = modeTree
+	a.pollRefresh()
+	finishRefresh(t, a)
+}
+
+func TestFocusRefreshKeepsTheListWhenEveryFileIsMissing(t *testing.T) {
+	a := newMarkTestApp([]*dupview.Group{testGroup(1, "/nowhere/a", "/nowhere/b")})
+
+	a.noteFocus(true)
+	finishRefresh(t, a)
+
+	if len(a.results.Groups) != 1 || a.results.Result != dupview.UnreachableMessage {
+		t.Fatalf("expected the list kept with a note, got %d groups and %q", len(a.results.Groups), a.results.Result)
 	}
 }

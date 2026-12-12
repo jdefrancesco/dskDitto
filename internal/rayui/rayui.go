@@ -55,6 +55,7 @@ var (
 	colorMarkedSoft = rl.NewColor(255, 247, 237, 255)
 	colorSuccess    = rl.NewColor(22, 101, 52, 255)
 	colorDanger     = rl.NewColor(185, 28, 28, 255)
+	colorWarning    = rl.NewColor(180, 83, 9, 255)
 	colorDangerBtn  = rl.NewColor(248, 113, 113, 255) // Soft red color for Delete button
 	colorDangerSoft = rl.NewColor(254, 226, 226, 255)
 	colorDisabled   = rl.NewColor(232, 238, 244, 255)
@@ -141,11 +142,20 @@ type app struct {
 
 	wheelRemainder float32
 	quit           bool
+
+	// focused tracks window focus so regaining it can trigger a refresh.
+	focused bool
+	// refreshDone is non-nil while a background check for vanished files
+	// runs, and delivers its result.
+	refreshDone chan refreshDone
+	// refreshPending is set when a refresh was asked for during a
+	// confirmation; it runs once the confirmation closes.
+	refreshPending bool
 }
 
 var activeFonts fontSet
 
-func Launch(dMap *dmap.Dmap, applyOptions dupview.ApplyOptions) {
+func Launch(dMap *dmap.Dmap, viewOptions dupview.Options, applyOptions dupview.ApplyOptions) {
 	if dMap == nil {
 		if dsklog.Dlogger != nil {
 			dsklog.Dlogger.Warn("nil duplicate map supplied to Raylib UI")
@@ -167,7 +177,8 @@ func Launch(dMap *dmap.Dmap, applyOptions dupview.ApplyOptions) {
 	activeFonts = loadFonts()
 	defer activeFonts.unload()
 
-	a := newApp(dupview.New(dMap), applyOptions)
+	a := newApp(dupview.New(dMap, viewOptions), applyOptions)
+	a.focused = true
 	for !a.quit && !rl.WindowShouldClose() {
 		a.update()
 		rl.BeginDrawing()
@@ -194,6 +205,8 @@ func (a *app) update() {
 	if rl.IsWindowResized() || oldRows != a.visibleRows() {
 		a.adjustScroll()
 	}
+	a.noteFocus(rl.IsWindowFocused())
+	a.pollRefresh()
 
 	if a.mode == modeConfirm {
 		a.updateConfirm()
@@ -235,13 +248,14 @@ func (a *app) updateKeyboard() {
 		}
 	case rl.IsKeyPressed(rl.KeyR) && shiftDown():
 		a.startConfirmation(dupview.ActionReflink)
+	case rl.IsKeyPressed(rl.KeyR):
+		a.startRefresh(true)
 	case rl.IsKeyPressed(rl.KeyEnter):
 		a.toggleCurrentGroup()
 	case rl.IsKeyPressed(rl.KeySpace) || rl.IsKeyPressed(rl.KeyM):
-		a.toggleCurrentFileMark()
+		a.toggleMarkAtCursor()
 	case rl.IsKeyPressed(rl.KeyA):
-		dupview.MarkAll(a.results.Groups)
-		a.results.Result = ""
+		a.markDuplicates()
 	case rl.IsKeyPressed(rl.KeyU):
 		dupview.UnmarkAll(a.results.Groups)
 		a.results.Result = ""
@@ -293,13 +307,19 @@ func (a *app) updateMouse() {
 	a.adjustScroll()
 
 	ref := a.visible[row]
+	if ref.typ == nodeGroup && markColumnHit(ref.typ, mouse.X-listContent.X) {
+		a.toggleCurrentGroupMarks()
+		a.lastClickIdx = -1
+		a.lastClickAt = time.Time{}
+		return
+	}
 	if ref.typ == nodeGroup && doubleClick {
 		a.toggleCurrentGroup()
 		a.lastClickIdx = -1
 		a.lastClickAt = time.Time{}
 		return
 	}
-	if ref.typ == nodeFile && mouse.X <= listContent.X+68 {
+	if ref.typ == nodeFile && markColumnHit(ref.typ, mouse.X-listContent.X) {
 		a.toggleCurrentFileMark()
 	}
 
@@ -417,8 +437,7 @@ func (a *app) drawRow(ref nodeRef, rect rl.Rectangle, selected bool) {
 			rl.DrawRectangleRec(rect, colorSelected)
 		}
 		entry := a.results.Groups[ref.group].Files[ref.file]
-		box := rl.NewRectangle(rect.X+32, rect.Y+(rect.Height-16)/2, 16, 16)
-		drawCheckbox(box, entry.Marked)
+		drawCheckbox(markBoxRect(rect), entry.Marked)
 
 		path := entry.Path
 		if dupview.IsSymlink(entry.Path) {
@@ -449,6 +468,7 @@ func (a *app) drawGroupHeaderRow(group *dupview.Group, rect rl.Rectangle, select
 	rl.DrawRectangleRec(rect, fill)
 	rl.DrawRectangleRec(rl.NewRectangle(rect.X, rect.Y, 4, rect.Height), colorAccent)
 	drawChevron(rect.X+18, rect.Y+rect.Height/2, group.Expanded, colorAccent)
+	drawCheckbox(markBoxRect(rect), dupview.GroupHasMarks(group))
 
 	hash := strings.ToUpper(groupKeyText(group))
 	hashSize := a.layout.rowSize
@@ -456,7 +476,7 @@ func (a *app) drawGroupHeaderRow(group *dupview.Group, rect rl.Rectangle, select
 	if badgeSize < 12 {
 		badgeSize = 12
 	}
-	hashX := rect.X + 40
+	hashX := rect.X + groupTitleOffset
 	rightEdge := rect.X + rect.Width - 12
 	badgeGap := float32(8)
 
@@ -687,8 +707,9 @@ func (a *app) buildToolbarButtons(width, margin, gap float32) ([]button, float32
 
 	hasRows := len(a.visible) > 0
 	viewSpecs := []button{
-		{id: "mark", label: "Mark all", enabled: len(a.results.Groups) > 0},
+		{id: "mark", label: "Keep one", enabled: len(a.results.Groups) > 0},
 		{id: "clear", label: "Clear", enabled: marked > 0},
+		{id: "refresh", label: "Refresh", enabled: len(a.results.Groups) > 0 && a.refreshDone == nil},
 		{id: "collapse-all", label: "Collapse all", enabled: a.hasExpandedGroups()},
 		{id: "expand-all", label: "Expand all", enabled: a.hasCollapsedGroups()},
 		{id: "goto-start", label: "Go to Start", enabled: hasRows && a.cursor > 0},
@@ -763,11 +784,12 @@ func buttonGroupWidth(buttons []button, gap float32) float32 {
 func (a *app) handleButton(id string) {
 	switch id {
 	case "mark":
-		dupview.MarkAll(a.results.Groups)
-		a.results.Result = ""
+		a.markDuplicates()
 	case "clear":
 		dupview.UnmarkAll(a.results.Groups)
 		a.results.Result = ""
+	case "refresh":
+		a.startRefresh(true)
 	case "delete":
 		a.startConfirmation(dupview.ActionDelete)
 	case "link":
@@ -1422,9 +1444,9 @@ func footerHelp(width float32) string {
 	case width < 850:
 		return "arrows navigate | home/end jump | space marks | d delete | shift+L link | shift+R reflink | q exits"
 	case width < 1180:
-		return "jk arrows navigate | home/end jump | enter folds | space marks | a mark all | u clear | d delete | q exits"
+		return "jk arrows navigate | home/end jump | enter folds | space marks | a keep one | u clear | d delete | q exits"
 	default:
-		return "jk arrows navigate | home/end jump | enter folds | space/m mark | a mark all | u clear | d delete | shift+L link | shift+R reflink | q exits"
+		return "jk arrows navigate | home/end jump | enter folds | space/m mark | a keep one | u clear | d delete | shift+L link | shift+R reflink | q exits"
 	}
 }
 
@@ -1449,6 +1471,8 @@ func fileStatusLabel(entry *dupview.FileEntry) string {
 			return "ERROR: " + entry.Message
 		}
 		return "ERROR"
+	case dupview.FileStatusSkipped:
+		return "SKIPPED: " + entry.Message
 	default:
 		return ""
 	}
@@ -1460,6 +1484,8 @@ func fileStatusColor(entry *dupview.FileEntry) rl.Color {
 		return colorSuccess
 	case dupview.FileStatusError:
 		return colorDanger
+	case dupview.FileStatusSkipped:
+		return colorWarning
 	default:
 		return colorMuted
 	}

@@ -2,14 +2,13 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
 	"github.com/jdefrancesco/dskDitto/internal/dupview"
 	"github.com/jdefrancesco/dskDitto/internal/manifest"
 	"github.com/jdefrancesco/dskDitto/internal/ui"
-
-	"github.com/pterm/pterm"
 )
 
 func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgorithm) error {
@@ -31,34 +30,34 @@ func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgor
 	switch {
 	case keepCount > 0 && opts.linkMode:
 		linkedPaths, linkErr := dMap.LinkDuplicates(keepCount)
-		fmt.Printf("Converted %d duplicate files to symlinks, kept %d real file(s) per group.\n", len(linkedPaths), keepCount)
+		fmt.Fprintf(os.Stderr, "Converted %d duplicate files to symlinks, kept %d real file(s) per group.\n", len(linkedPaths), keepCount)
 		if linkErr != nil {
 			return fmt.Errorf("Linking completed with errors: %w", linkErr)
 		}
 	case keepCount > 0 && opts.reflinkMode:
 		reflinkedPaths, reflinkErr := dMap.ReflinkDuplicates(keepCount)
-		fmt.Printf("Converted %d duplicate files to reflinks, kept %d real file(s) per group.\n", len(reflinkedPaths), keepCount)
+		fmt.Fprintf(os.Stderr, "Converted %d duplicate files to reflinks, kept %d real file(s) per group.\n", len(reflinkedPaths), keepCount)
 		if reflinkErr != nil {
 			return fmt.Errorf("Reflinking completed with errors: %w", reflinkErr)
 		}
 	case keepCount > 0:
 		removedPaths, removeErr := dMap.RemoveDuplicates(keepCount)
-		fmt.Printf("Removed %d duplicate files, kept %d per group.\n", len(removedPaths), keepCount)
+		fmt.Fprintf(os.Stderr, "Removed %d duplicate files, kept %d per group.\n", len(removedPaths), keepCount)
 		if removeErr != nil {
 			return fmt.Errorf("Removal completed with errors: %w", removeErr)
 		}
 	case opts.csvOut != "":
-		pterm.Info.Printf("Writing CSV to %s...\n", opts.csvOut)
+		infoMsg.Printf("Writing CSV to %s...\n", opts.csvOut)
 		if err := dMap.WriteCSV(opts.csvOut); err != nil {
 			return fmt.Errorf("failed to write CSV output: %w", err)
 		}
-		pterm.Success.Printf("CSV file %s written to disk.\n", opts.csvOut)
+		successMsg.Printf("CSV file %s written to disk.\n", opts.csvOut)
 	case opts.jsonOut != "":
-		pterm.Info.Printf("Writing JSON to %s...\n", opts.jsonOut)
+		infoMsg.Printf("Writing JSON to %s...\n", opts.jsonOut)
 		if err := dMap.WriteJSON(opts.jsonOut); err != nil {
 			return fmt.Errorf("failed to write JSON output: %w", err)
 		}
-		pterm.Success.Printf("JSON file %s written to disk.\n", opts.jsonOut)
+		successMsg.Printf("JSON file %s written to disk.\n", opts.jsonOut)
 	case opts.timeOnly:
 		// scan-only benchmark mode; elapsed time already printed above
 	case opts.textOutput:
@@ -66,13 +65,19 @@ func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgor
 	case opts.showBullets:
 		dMap.ShowResultsBullet()
 	case opts.gui:
-		if err := launchGUI(dMap, applyOptions); err != nil {
+		if err := launchGUI(dMap, viewOptions(opts), applyOptions); err != nil {
 			return err
 		}
 	default:
-		ui.LaunchTUI(dMap, applyOptions)
+		ui.LaunchTUI(dMap, viewOptions(opts), applyOptions)
 	}
 	return nil
+}
+
+// viewOptions turns the command-line settings into the options the TUI and
+// GUI use to build their duplicate list.
+func viewOptions(opts commandOptions) dupview.Options {
+	return dupview.Options{SkipAutoMark: opts.noAutoMark}
 }
 
 func writeBackupManifest(dMap *dmap.Dmap, algo dfs.HashAlgorithm, path string) error {
@@ -83,6 +88,6 @@ func writeBackupManifest(dMap *dmap.Dmap, algo dfs.HashAlgorithm, path string) e
 	if err := manifest.Write(path, entries); err != nil {
 		return fmt.Errorf("failed to write restore manifest: %w", err)
 	}
-	pterm.Success.Printf("Restore backup file with %d entries written to %s.\n", len(entries), path)
+	successMsg.Printf("Restore backup file with %d entries written to %s.\n", len(entries), path)
 	return nil
 }

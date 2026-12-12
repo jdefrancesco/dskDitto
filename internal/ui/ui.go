@@ -18,13 +18,13 @@ import (
 )
 
 // LaunchTUI builds and runs the Bubble Tea program that visualizes duplicate files.
-func LaunchTUI(dMap *dmap.Dmap, applyOptions dupview.ApplyOptions) {
+func LaunchTUI(dMap *dmap.Dmap, viewOptions dupview.Options, applyOptions dupview.ApplyOptions) {
 	if dMap == nil {
 		dsklog.Dlogger.Warn("nil duplicate map supplied to LaunchTUI")
 		return
 	}
 
-	program := tea.NewProgram(newModel(dMap, applyOptions), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	program := tea.NewProgram(newModel(dMap, viewOptions, applyOptions), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithReportFocus())
 	setCurrentProgram(program)
 	defer clearCurrentProgram(program)
 
@@ -66,6 +66,7 @@ type viewMode int
 const (
 	modeTree viewMode = iota
 	modeConfirm
+	modeHelp
 )
 
 type nodeType int
@@ -83,6 +84,7 @@ const (
 	fileStatusLinked    = dupview.FileStatusLinked
 	fileStatusReflinked = dupview.FileStatusReflinked
 	fileStatusError     = dupview.FileStatusError
+	fileStatusSkipped   = dupview.FileStatusSkipped
 )
 
 type confirmAction = dupview.Action
@@ -141,6 +143,12 @@ type model struct {
 	deleteResult string
 	applyOptions dupview.ApplyOptions
 
+	// refreshing is set while a background check for vanished files runs.
+	refreshing bool
+	// refreshPending is set when a refresh was asked for while the help or a
+	// confirmation was open; it runs when the list is shown again.
+	refreshPending bool
+
 	width  int
 	height int
 }
@@ -150,8 +158,8 @@ var _ tea.Model = (*model)(nil)
 // newModel constructs a model initialized with duplicate groups derived from the provided dmap,
 // filtering out groups below the minimum duplicate threshold, preparing file entries, and
 // rebuilding the visible UI nodes before returning the result.
-func newModel(dMap *dmap.Dmap, applyOptions dupview.ApplyOptions) *model {
-	shared := dupview.New(dMap)
+func newModel(dMap *dmap.Dmap, viewOptions dupview.Options, applyOptions dupview.ApplyOptions) *model {
+	shared := dupview.New(dMap, viewOptions)
 	m := &model{
 		mode:          modeTree,
 		groups:        shared.Groups,
@@ -176,8 +184,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 
 	case tea.KeyMsg:
-		if m.mode == modeConfirm {
+		switch m.mode {
+		case modeConfirm:
 			return m.handleConfirmKeys(msg)
+		case modeHelp:
+			return m.handleHelpKeys(msg)
 		}
 		return m.handleTreeKeys(msg)
 
@@ -188,6 +199,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.adjustScroll()
+
+	// Coming back to the terminal is when files may have been removed
+	// elsewhere, so re-check the list.
+	case tea.FocusMsg:
+		return m, m.startRefresh(false)
+
+	case refreshDoneMsg:
+		m.applyRefresh(msg)
 	}
 
 	return m, nil
@@ -199,6 +218,9 @@ func (m *model) View() string {
 	// process.
 	if m.mode == modeConfirm {
 		return m.renderConfirmView()
+	}
+	if m.mode == modeHelp {
+		return m.renderHelpView()
 	}
 
 	// Interactive tree view for viewing results and selecting course of action.
@@ -254,15 +276,19 @@ func (m *model) handleTreeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "u", "U":
 		m.unmarkAllFiles()
 
+	case "r":
+		return m, m.startRefresh(true)
+
+	case "?":
+		m.mode = modeHelp
+
 	case "enter":
 		m.toggleCurrentGroup()
 
-	// m and space bar mark a file, then step to the next row so a run of
-	// files can be marked with repeated presses.
+	// m and space bar mark the row under the cursor, then step forward so a
+	// run of files or groups can be marked with repeated presses.
 	case "m", " ":
-		if m.toggleCurrentFileMark() {
-			m.moveCursor(1)
-		}
+		m.toggleMarkAtCursor()
 
 	case "d":
 		m.startConfirmationPrompt(confirmDelete)
@@ -319,8 +345,8 @@ func (m *model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.moveCursor(3)
 			return m, nil
 		case tea.MouseButtonLeft:
-			// Map Y position to list row.
-			row := msg.Y - m.listTopOffset()
+			// Map Y position to list row; the list starts on the first line.
+			row := msg.Y
 			if row >= 0 && row < m.listAreaHeight() {
 				idx := m.scroll + row
 				if idx >= 0 && idx < len(m.visible) {
@@ -360,17 +386,17 @@ func (m *model) handleConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.Type {
 
 	case tea.KeyEsc:
-		m.mode = modeTree
 		m.confirmError = ""
 		m.confirmInput = ""
+		return m, m.returnToTree()
 
 	case tea.KeyEnter:
 		if m.confirmInput == m.confirmCode {
 			m.processConfirmedAction()
-		} else {
-			m.confirmError = "Incorrect code. Try again."
-			m.confirmInput = ""
+			return m, m.returnToTree()
 		}
+		m.confirmError = "Incorrect code. Try again."
+		m.confirmInput = ""
 
 	case tea.KeyBackspace:
 		if len(m.confirmInput) > 0 {
@@ -393,45 +419,27 @@ func (m *model) handleConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // renderTreeView provides View with primary tree based TUI the user interacts with.
 func (m *model) renderTreeView() string {
-
 	width := m.effectiveWidth()
-	divider := dividerStyle.Render(strings.Repeat("─", width))
-
-	var sections []string
-
-	// Title at top of view
-	title := "dskDitto • Interactive Results"
-	sections = append(sections,
-		titleStyle.Width(width).Render(runewidth.Truncate(title, width, "…")))
-	sections = append(sections, divider)
+	listHeight := m.listAreaHeight()
+	lines := make([]string, 0, listHeight+statusLineCount)
 
 	if len(m.visible) == 0 {
-		sections = append(sections, emptyStateStyle.Render("No duplicate groups found. Press q to exit."))
+		lines = append(lines, emptyStateStyle.Render("No duplicate groups found. Press q to exit."))
 	} else {
 		// Render only the portion of the list that fits in the viewport.
-		contentH := max(m.listAreaHeight(), 1)
 		start := max(m.scroll, 0)
-		end := min(start+contentH, len(m.visible))
+		end := min(start+listHeight, len(m.visible))
 		for i := start; i < end; i++ {
-			ref := m.visible[i]
-			sections = append(sections, m.renderNodeLine(ref, i == m.cursor))
+			lines = append(lines, m.renderNodeLine(m.visible[i], i == m.cursor))
 		}
 	}
-
-	sections = append(sections, divider)
-	countStr := fmt.Sprintf("%d", m.countMarked())
-	markedLabel := "marked files: "
-	countStyled := markedStyle.Render(countStr)
-	sections = append(sections,
-		footerStyle.Render(markedLabel)+countStyled,
-	)
-	if m.deleteResult != "" {
-		sections = append(sections, resultStyle.Render(m.deleteResult))
+	// Pad the list so the status line stays on the bottom line.
+	for len(lines) < listHeight {
+		lines = append(lines, "")
 	}
-	// Navigation instructions.
-	sections = append(sections, m.instructionsFooter(width))
 
-	return strings.Join(sections, "\n")
+	lines = append(lines, m.statusLine(width))
+	return strings.Join(lines, "\n")
 }
 
 // renderConfirmView is our modal box that prevents the user from "shooting themelves in the foot"
@@ -584,6 +592,56 @@ func (m *model) setAllGroupsExpanded(expanded bool) {
 	}
 }
 
+// similarGroupNote explains why m does nothing on a group of similar files.
+const similarGroupNote = "Similar files are not interchangeable; mark them one at a time."
+
+// toggleMarkAtCursor toggles the row under the cursor. A file row moves on to
+// the next row; a group row moves on to the next group.
+func (m *model) toggleMarkAtCursor() {
+	node := m.currentNode()
+	if node == nil {
+		return
+	}
+	if node.typ == nodeGroup {
+		if m.toggleCurrentGroupMarks() {
+			m.moveToNextGroup()
+		}
+		return
+	}
+	if m.toggleCurrentFileMark() {
+		m.moveCursor(1)
+	}
+}
+
+// toggleCurrentGroupMarks switches the group under the cursor between
+// keeping every copy and keeping one, and reports whether anything changed.
+func (m *model) toggleCurrentGroupMarks() bool {
+	node := m.currentNode()
+	if node == nil || node.typ != nodeGroup {
+		return false
+	}
+	group := m.groups[node.group]
+	if !dupview.ToggleGroup(group) {
+		if group.MatchInfo.Type == dmap.MatchFuzzy {
+			m.deleteResult = similarGroupNote
+		}
+		return false
+	}
+	m.deleteResult = ""
+	return true
+}
+
+// moveToNextGroup moves the cursor to the next group row, if there is one.
+func (m *model) moveToNextGroup() {
+	for i := m.cursor + 1; i < len(m.visible); i++ {
+		if m.visible[i].typ == nodeGroup {
+			m.cursor = i
+			m.adjustScroll()
+			return
+		}
+	}
+}
+
 // toggleCurrentFileMark flips the mark on the file under the cursor and reports
 // whether anything changed. Group rows and deleted files are left alone.
 func (m *model) toggleCurrentFileMark() bool {
@@ -602,9 +660,9 @@ func (m *model) toggleCurrentFileMark() bool {
 	return true
 }
 
-// markAllFiles marks every non-deleted file in all groups.
+// markAllFiles marks every copy except one in each group.
 func (m *model) markAllFiles() {
-	dupview.MarkAll(m.groups)
+	dupview.MarkDuplicates(m.groups)
 	m.deleteResult = ""
 }
 
@@ -737,22 +795,20 @@ func (m *model) renderNodeLine(ref nodeRef, selected bool) string {
 		if group.Expanded {
 			indicator = groupStyle.Render("▾")
 		}
+		box := markBox(dupview.GroupHasMarks(group))
 		// Truncate group title to avoid line wrapping.
-		// Reserve 2 for indicator + space.
-		titleMax := max(avail-(lipgloss.Width(indicator)+1), 0)
+		// Reserve room for the indicator, the box and the spaces between them.
+		titleMax := max(avail-(lipgloss.Width(indicator)+lipgloss.Width(box)+2), 0)
 		title := group.Title
 		if runewidth.StringWidth(title) > titleMax {
 			title = runewidth.Truncate(title, titleMax, "…")
 		}
-		body := lipgloss.JoinHorizontal(lipgloss.Left, indicator, " ", groupStyle.Render(title))
+		body := lipgloss.JoinHorizontal(lipgloss.Left, indicator, " ", box, " ", groupStyle.Render(title))
 		content = body
 
 	case nodeFile:
 		entry := m.groups[ref.group].Files[ref.file]
-		mark := unmarkedStyle.Render("□")
-		if entry.Marked {
-			mark = markedStyle.Render("■")
-		}
+		mark := markBox(entry.Marked)
 		// Add a bit of space between the checkbox and filename for readability.
 		markStr := "  " + mark + "  "
 
@@ -793,6 +849,14 @@ func (m *model) renderNodeLine(ref nodeRef, selected bool) string {
 	return line
 }
 
+// markBox renders the check box shown on group and file rows.
+func markBox(marked bool) string {
+	if marked {
+		return markedStyle.Render("■")
+	}
+	return unmarkedStyle.Render("□")
+}
+
 // After action is performed we cam update the status of file so the user
 // can see what has actually happened.
 func formatFileStatus(entry *fileEntry, maxWidth int) string {
@@ -818,6 +882,12 @@ func formatFileStatus(entry *fileEntry, maxWidth int) string {
 			text = runewidth.Truncate(text, maxWidth, "…")
 		}
 		return " " + statusDeletedStyle.Render(text)
+	case fileStatusSkipped:
+		text := "SKIPPED: " + entry.Message
+		if runewidth.StringWidth(text) > maxWidth {
+			text = runewidth.Truncate(text, maxWidth, "…")
+		}
+		return " " + resultStyle.Render(text)
 	case fileStatusError:
 		text := "ERROR"
 		if entry.Message != "" {
@@ -839,105 +909,6 @@ func (m *model) effectiveWidth() int {
 		return 80
 	}
 	return m.width
-}
-
-// listAreaHeight returns how many rows are available to render the list
-// given the current terminal height and static header/footer rows.
-func (m *model) listAreaHeight() int {
-	h := m.height
-	if h <= 0 {
-		h = 24
-	}
-	width := m.effectiveWidth()
-	// Static rows: title (1) + top divider (1) + bottom divider (1) + marked footer (1)
-	reserved := 4
-	reserved += m.instructionsLineCount(width)
-	if m.deleteResult != "" {
-		reserved++ // extra line when we show the deletion result
-	}
-	return max(1, h-reserved)
-}
-
-func (m *model) instructionsText() string {
-	return "enter exp/fold • arrows nav • c collapse all • o open all • m toggle • a mark all • u clear • d delete marked • L link marked • R reflink marked • q exit"
-}
-
-func (m *model) sortHotkeysText() string {
-	return "1 sort by total size • 2 sort by dup count • 3 sort alphabetically • s cycle"
-}
-
-func wrapText(text string, width int) string {
-	if width <= 0 {
-		return text
-	}
-
-	words := strings.Fields(text)
-	if len(words) == 0 {
-		return ""
-	}
-
-	lines := make([]string, 0, 4)
-	line := ""
-	lineW := 0
-
-	for _, word := range words {
-		wordW := runewidth.StringWidth(word)
-		if wordW > width && width > 1 {
-			word = runewidth.Truncate(word, width, "…")
-			wordW = runewidth.StringWidth(word)
-		}
-
-		if line == "" {
-			line = word
-			lineW = wordW
-			continue
-		}
-
-		// +1 accounts for the space.
-		if lineW+1+wordW <= width {
-			line += " " + word
-			lineW += 1 + wordW
-			continue
-		}
-
-		lines = append(lines, line)
-		line = word
-		lineW = wordW
-	}
-
-	if line != "" {
-		lines = append(lines, line)
-	}
-
-	return strings.Join(lines, "\n")
-}
-
-func (m *model) instructionsFooter(width int) string {
-	nav := m.instructionsText()
-	sort := m.sortHotkeysText()
-
-	if width <= 0 {
-		return footerStyle.Render(nav + "\n" + sort)
-	}
-
-	wrappedNav := wrapText(nav, width)
-	wrappedSort := wrapText(sort, width)
-	return footerStyle.Render(wrappedNav + "\n" + wrappedSort)
-}
-
-func (m *model) instructionsLineCount(width int) int {
-	nav := m.instructionsText()
-	sort := m.sortHotkeysText()
-	if width <= 0 {
-		return max(1, lipgloss.Height(nav)+lipgloss.Height(sort))
-	}
-	return max(1, lipgloss.Height(wrapText(nav, width))+lipgloss.Height(wrapText(sort, width)))
-}
-
-// listTopOffset returns the number of rows occupied above the list.
-func (m *model) listTopOffset() int {
-	// title (1) + top divider (1)
-	return 2
 }
 
 // adjustScroll ensures the scroll offset keeps the cursor within the viewport

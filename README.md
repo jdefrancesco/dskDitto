@@ -86,10 +86,11 @@ Run `dskDitto --help` for the full, categorized reference (General, Filtering & 
 | ------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
 | `--version`               | `-v`  | Print the current version and exit                                                                  |
 | `--completion <shell>`    |       | Print a Bash or Zsh completion script and exit                                                      |
-| `--no-banner`             |       | Skip the startup banner                                                                             |
+| `--banner`                |       | Show the startup banner (off by default; the old `--no-banner` is still accepted and does nothing)  |
 | `--gui`                   | `-g`  | Review results in the experimental Raylib GUI instead of the default TUI; requires a GUI build      |
 | `--profile <file>`        |       | Write a CPU profile to the given file                                                               |
 | `--time-only`             |       | Exit immediately after the scan, printing only the elapsed time                                     |
+| `--stats`                 |       | Print scan statistics (files scanned and hashed, time taken) to stderr                              |
 | `--min-size <bytes>`      |       | Ignore files smaller than the provided size                                                         |
 | `--max-size <bytes>`      |       | Skip files larger than the provided size (default 4 GiB; use `0` for no limit)                      |
 | `--all-sizes`             |       | Scan files of any size; clearer equivalent to `--max-size 0`                                        |
@@ -121,11 +122,14 @@ Run `dskDitto --help` for the full, categorized reference (General, Filtering & 
 | `--color-safe`            |       | Use a high-compatibility theme (TUI and `--help`) that avoids custom colors                          |
 | `--no-color`              |       | Turn off all colors, like setting `NO_COLOR` (see [Colors](#colors))                                 |
 | `--no-confirm`            | `-y`  | Skip interactive confirmation codes for TUI/GUI delete, link, and reflink actions                    |
+| `--no-auto-mark`          |       | Start the TUI/GUI with nothing marked instead of all but one copy per group                          |
 | `--dry-run`               | `-n`  | With `--restore`, print actions without writing files                                               |
 
 Short and long forms are interchangeable and write to the same option, e.g. `-r 1 -R` is identical to `--remove 1 --reflink`.
 
 Press `Ctrl+C` at any time to abort a scan. When duplicates are removed or converted through the TUI or GUI, a confirmation dialog prevents accidental mass changes unless `--no-confirm` is set.
+
+A successful run is quiet. Progress, notes, warnings and `--stats` go to stderr, and stdout carries only results (`--text`, `--bullet`, `--version`, `--completion`), so you can pipe or redirect it. The progress spinner is shown only when stderr is a terminal and is erased when the scan ends.
 
 ### Duplicate removal, symlink, and reflink conversion
 
@@ -137,6 +141,8 @@ Press `Ctrl+C` at any time to abort a scan. When duplicates are removed or conve
 - **Convert extras to reflinks:** combine `--remove <keep> --reflink` to replace extra duplicates with copy-on-write clones of one kept file per group. `--link` and `--reflink` are mutually exclusive.
 
 In the TUI you can also convert the currently marked files into symlinks or reflinks: mark the duplicates you want to replace, then press `L` (symlink) or `R` (reflink) and enter the confirmation code. Each group's replacements point at (or clone from) one unmarked file in that group. Power users can pass `--no-confirm` to skip the confirmation code in the TUI and GUI.
+
+The TUI and GUI never remove the last copy of a file. Before deleting, linking or reflinking, each group is checked for an unmarked copy that is still a regular file on disk. A group without one (every copy marked, or the kept copy deleted or replaced elsewhere) is skipped, its files are tagged `SKIPPED`, and the result line says how many groups were skipped. The other groups go ahead.
 
 On Unix-like systems, multiple hard links to the same underlying file are treated as a single entry during scanning: `dskDitto` hashes the content once and does not report those hard-link paths as separate space-wasting duplicates.
 
@@ -333,6 +339,25 @@ dskDitto --json-out dupes.json ~/Projects
 
 [Bubble Tea](https://github.com/charmbracelet/bubbletea) was used for TUI
 
+The list fills the screen. One status line at the bottom shows how many files are marked, followed by the most used keys or the result of the last action. Press `?` for the full key list.
+
+When the results open, every group has all but its first copy marked, ready to delete; `--no-auto-mark` starts with nothing marked instead. Groups of similar (not identical) files from `--fuzzy` always start unmarked, and neither `a` nor the group toggle marks them, because those files are not interchangeable. Each group row has its own box: `■` when some of its files are marked, `□` when every copy is kept.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓` / `k` `j` | Move; `PgUp` `PgDn` move a page, `Ctrl+U` `Ctrl+D` half a page |
+| `Enter`, `←` `→` / `h` `l` | Fold or unfold the group; `c` / `o` fold or unfold every group |
+| `m` / `Space` | On a file: mark or unmark it, then move to the next row. On a group row: switch the group between keeping one copy and keeping every copy, then move to the next group |
+| `a` | Keep one copy in every group and mark the rest |
+| `u` | Clear every mark |
+| `r` | Re-check the listed files and drop the ones removed outside dskDitto |
+| `d` / `L` / `R` | Delete the marked files / replace them with symlinks / with reflinks |
+| `1` / `2` / `3` / `s` | Sort by total size / by number of copies / by each group's first file path, A to Z / next sort order |
+| `?` | Show or hide the key help |
+| `q` / `Esc` | Quit |
+
+Files you delete or move in another window are picked up too: when you switch back to the terminal, dskDitto re-checks the listed files in the background. Files that are gone drop out of the list, groups left with a single file disappear, and the status line reports something like `12 files no longer exist; removed 3 groups.` If a group's kept copy was among them, the next copy becomes the one kept. If none of the listed files can be found, say because an external drive was unmounted, the list is left as it is and the status line says so; press `r` to drop them anyway.
+
 ### Colors
 
 - **No color:** `--no-color`, or any non-empty `NO_COLOR` ([no-color.org](https://no-color.org)), turns off every color: the banner, status lines, `--help` and the TUI. With `--no-color` the TUI still uses bold, faint and reverse video so the cursor stays easy to spot. With `NO_COLOR` it prints no styling at all.
@@ -341,7 +366,7 @@ dskDitto --json-out dupes.json ~/Projects
 
   | Element | What it colors |
   | --- | --- |
-  | `title`, `divider`, `footer` | Header, separator lines, key help at the bottom |
+  | `title`, `divider`, `footer` | Headings and the rule in the `?` help, the status line at the bottom |
   | `cursor` | The `▸` marker on the selected row |
   | `group` | Group lines (`55e5934 - 2 files - 78.54 KiB`) |
   | `file` | File paths, when `LS_COLORS` doesn't color them |
@@ -362,6 +387,8 @@ dskDitto --json-out dupes.json ~/Projects
 ![Screenshot: Raylib GUI duplicate review](./ss/ss-gui-modern.png)
 
 GUI built with [Raylib](https://github.com/raysan5/raylib)
+
+The GUI follows the same rules as the TUI: `Space` / `M` or the box on a group row switches a whole group, `A` or **Keep one** marks all but one copy per group, and `r` or **Refresh** re-checks the files (`Shift+R` is still reflink). It also re-checks when its window regains focus.
 
 ## Benchmarks
 

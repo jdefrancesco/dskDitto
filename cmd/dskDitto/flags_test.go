@@ -131,3 +131,55 @@ func TestHelpColorEnabledFor(t *testing.T) {
 		})
 	}
 }
+
+func TestParseQuietOutputOptions(t *testing.T) {
+	originalFlags, originalRegistry, originalArgs := flag.CommandLine, flagRegistry, os.Args
+	t.Cleanup(func() {
+		flag.CommandLine, flagRegistry, os.Args = originalFlags, originalRegistry, originalArgs
+	})
+
+	for _, tt := range []struct {
+		name       string
+		args       []string
+		banner     bool
+		stats      bool
+		noAutoMark bool
+	}{
+		{name: "quiet by default"},
+		{name: "--banner", args: []string{"--banner"}, banner: true},
+		{name: "--stats", args: []string{"--stats"}, stats: true},
+		{name: "--no-auto-mark", args: []string{"--no-auto-mark"}, noAutoMark: true},
+		{name: "--no-banner is still accepted", args: []string{"--no-banner"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
+			flagRegistry = nil
+			os.Args = append([]string{"dskDitto"}, tt.args...)
+
+			opts := parseOptions()
+
+			if opts.banner != tt.banner || opts.stats != tt.stats || opts.noAutoMark != tt.noAutoMark {
+				t.Fatalf("banner=%v stats=%v noAutoMark=%v, want %v %v %v",
+					opts.banner, opts.stats, opts.noAutoMark, tt.banner, tt.stats, tt.noAutoMark)
+			}
+		})
+	}
+}
+
+func TestDeprecatedNoBannerIsLeftOutOfHelp(t *testing.T) {
+	originalFlags, originalRegistry, originalArgs := flag.CommandLine, flagRegistry, os.Args
+	t.Cleanup(func() {
+		flag.CommandLine, flagRegistry, os.Args = originalFlags, originalRegistry, originalArgs
+	})
+	flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
+	flagRegistry = nil
+	os.Args = []string{"dskDitto"}
+
+	parseOptions()
+
+	for _, meta := range flagRegistry {
+		if meta.long == "no-banner" {
+			t.Fatalf("expected --no-banner to be hidden from --help and completion")
+		}
+	}
+}

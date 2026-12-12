@@ -23,6 +23,9 @@ const (
 	FileStatusLinked
 	FileStatusReflinked
 	FileStatusError
+	// FileStatusSkipped marks a file left alone because acting on it would
+	// have removed the last copy in its group.
+	FileStatusSkipped
 )
 
 type Action int
@@ -44,6 +47,7 @@ const SortModeCount = 2
 
 type FileEntry struct {
 	Path    string
+	Size    uint64
 	Marked  bool
 	Status  FileStatus
 	Message string
@@ -65,7 +69,9 @@ type Model struct {
 	Result        string
 }
 
-func New(dMap *dmap.Dmap) *Model {
+// New builds the duplicate groups from dMap. Unless opts.SkipAutoMark is
+// set, every group starts with all but one copy marked.
+func New(dMap *dmap.Dmap, opts Options) *Model {
 	m := &Model{
 		SortMode: SortByTotalSize,
 	}
@@ -81,7 +87,12 @@ func New(dMap *dmap.Dmap) *Model {
 			continue
 		}
 
-		totalSize := EstimateGroupTotalSize(dMap, files)
+		entries := make([]*FileEntry, len(files))
+		var totalSize uint64
+		for i, file := range files {
+			entries[i] = &FileEntry{Path: file, Size: fileSize(dMap, file)}
+			totalSize += entries[i].Size
+		}
 		matchInfo := dMap.MatchInfo(hash)
 		group := &Group{
 			Hash:      hash,
@@ -89,13 +100,12 @@ func New(dMap *dmap.Dmap) *Model {
 			Title:     FormatGroupTitle(hash, matchInfo, len(files), totalSize),
 			Expanded:  true,
 			TotalSz:   totalSize,
+			Files:     entries,
 		}
 
-		for _, file := range files {
-			group.Files = append(group.Files, &FileEntry{Path: file})
+		if !opts.SkipAutoMark {
+			AutoMarkGroup(group)
 		}
-
-		AutoMarkGroup(group)
 		m.Groups = append(m.Groups, group)
 	}
 
@@ -155,25 +165,6 @@ func SortGroups(groups []*Group, mode SortMode) {
 		})
 	default:
 		SortGroups(groups, SortByTotalSize)
-	}
-}
-
-func MarkAll(groups []*Group) {
-	for _, group := range groups {
-		for _, entry := range group.Files {
-			if entry.Status == FileStatusDeleted {
-				continue
-			}
-			entry.Marked = true
-		}
-	}
-}
-
-func UnmarkAll(groups []*Group) {
-	for _, group := range groups {
-		for _, entry := range group.Files {
-			entry.Marked = false
-		}
 	}
 }
 
@@ -246,16 +237,7 @@ func LinkMarked(groups []*Group) string {
 
 	var linked, failures int
 	for _, group := range groups {
-		var target *FileEntry
-		for _, entry := range group.Files {
-			if entry.Status == FileStatusDeleted {
-				continue
-			}
-			if !entry.Marked {
-				target = entry
-				break
-			}
-		}
+		target := survivorOnDisk(group)
 		if target == nil {
 			for _, entry := range group.Files {
 				if !entry.Marked {
@@ -327,16 +309,7 @@ func ReflinkMarked(groups []*Group) string {
 
 	var reflinked, failures int
 	for _, group := range groups {
-		var target *FileEntry
-		for _, entry := range group.Files {
-			if entry.Status == FileStatusDeleted {
-				continue
-			}
-			if !entry.Marked {
-				target = entry
-				break
-			}
-		}
+		target := survivorOnDisk(group)
 		if target == nil {
 			for _, entry := range group.Files {
 				if !entry.Marked {
@@ -402,15 +375,20 @@ func EstimateGroupTotalSize(dMap *dmap.Dmap, files []string) uint64 {
 	}
 	var total uint64
 	for _, file := range files {
-		if dMap != nil {
-			if size, ok := dMap.SizeOf(file); ok {
-				total += size
-				continue
-			}
-		}
-		total += dfs.GetFileSize(file)
+		total += fileSize(dMap, file)
 	}
 	return total
+}
+
+// fileSize returns the size recorded during the scan, or reads it from disk
+// when the scan did not record one.
+func fileSize(dMap *dmap.Dmap, path string) uint64 {
+	if dMap != nil {
+		if size, ok := dMap.SizeOf(path); ok {
+			return size
+		}
+	}
+	return dfs.GetFileSize(path)
 }
 
 // shortHashLen is how many hex characters of a content digest are shown to
@@ -436,24 +414,6 @@ func FormatGroupTitle(hash dmap.Digest, info dmap.MatchInfo, count int, totalSiz
 		return fmt.Sprintf(tmpl, "Similar: "+info.Key, count, utils.DisplaySize(totalSize))
 	}
 	return fmt.Sprintf(tmpl, ShortHash(hash), count, utils.DisplaySize(totalSize))
-}
-
-func AutoMarkGroup(group *Group) {
-	if group == nil {
-		return
-	}
-	if group.MatchInfo.Type == dmap.MatchFuzzy {
-		return
-	}
-	for i, entry := range group.Files {
-		if i == 0 {
-			continue
-		}
-		entry.Marked = true
-		if dsklog.Dlogger != nil {
-			dsklog.Dlogger.Debugf("Auto-marked file for deletion: %s", entry.Path)
-		}
-	}
 }
 
 func IsSymlink(path string) bool {

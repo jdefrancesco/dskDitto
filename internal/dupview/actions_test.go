@@ -1,7 +1,6 @@
 package dupview
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -277,36 +276,6 @@ func TestApplyMarkedDeleteBackupUsesSurvivingUnmarkedTarget(t *testing.T) {
 		if entry.Canonical != wantCanonical {
 			t.Fatalf("unexpected canonical path: got %s want %s", entry.Canonical, wantCanonical)
 		}
-	}
-}
-
-func TestApplyMarkedDeleteBackupAbortsWhenAllFilesMarked(t *testing.T) {
-	initDupviewTestLogger()
-
-	dir := t.TempDir()
-	group, paths := newTestGroup(t, dir, "same-content", []testFileSpec{
-		{name: "a.bin", marked: true},
-		{name: "b.bin", marked: true},
-	})
-	manifestPath := filepath.Join(dir, "restore.jsonl")
-
-	result, err := ApplyMarked([]*Group{group}, ActionDelete, ApplyOptions{
-		BackupPath:    manifestPath,
-		HashAlgorithm: dfs.HashSHA256,
-	})
-	if err == nil {
-		t.Fatalf("expected error when every file is marked")
-	}
-	if result != "" {
-		t.Fatalf("unexpected result on failure: %q", result)
-	}
-	for _, path := range paths {
-		if _, statErr := os.Stat(path); statErr != nil {
-			t.Fatalf("path should remain untouched on failure: %s: %v", path, statErr)
-		}
-	}
-	if _, statErr := os.Stat(manifestPath); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("manifest should not be written on failure, got stat err: %v", statErr)
 	}
 }
 
