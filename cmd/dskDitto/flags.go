@@ -236,7 +236,7 @@ func (s *stringListFlag) Set(value string) error {
 
 // commandOptions contains the parsed command-line settings.
 type commandOptions struct {
-	banner             bool
+	quiet              bool
 	stats              bool
 	showVersion        bool
 	completionShell    string
@@ -293,7 +293,7 @@ func parseOptions() commandOptions {
 	// printFlagHelpTable for how these are grouped and rendered in --help.
 	var (
 		// General
-		flBanner      = boolFlag("banner", "", false, "Show the dskDitto banner before scanning.", catGeneral)
+		flQuiet       = boolFlag("quiet", "q", false, "Don't print the dskDitto banner.", catGeneral)
 		flShowVersion = boolFlag("version", "v", false, "Display version and exit.", catGeneral)
 		flCompletion  = stringFlag("completion", "", "", "Print a completion script for `shell` (bash or zsh) and exit.", catGeneral)
 		flCpuProfile  = stringFlag("profile", "", "", "Write CPU profile to `file` for analysis.", catGeneral)
@@ -361,10 +361,12 @@ func parseOptions() commandOptions {
 	flag.Var(&flExcludePaths, "exclude", "Exclude a `path` from scanning (repeatable).")
 	flag.Var(&flExcludePaths, "x", "Exclude a `path` from scanning (repeatable).")
 	registerFlag("x", "exclude", catFilter)
-	// The banner is now off unless --banner is given. --no-banner is still
-	// accepted so existing scripts keep working, but it is left out of the
-	// registry and so out of --help and shell completion.
-	flag.Bool("no-banner", false, "Deprecated: the banner is off unless --banner is given.")
+	// Older names for the banner switch, kept so existing scripts keep working.
+	// They are left out of the registry and so out of --help and shell
+	// completion: --no-banner is the old spelling of --quiet, and --banner
+	// (v0.9.0, when the banner was opt-in) now does nothing.
+	flag.BoolVar(flQuiet, "no-banner", false, "Deprecated: same as --quiet.")
+	flag.Bool("banner", false, "Deprecated: the banner is shown unless --quiet is given.")
 	flag.Parse()
 
 	completionRequested := false
@@ -375,7 +377,7 @@ func parseOptions() commandOptions {
 	})
 
 	return commandOptions{
-		banner:             *flBanner,
+		quiet:              *flQuiet,
 		stats:              *flStats,
 		showVersion:        *flShowVersion,
 		completionShell:    *flCompletion,

@@ -124,7 +124,7 @@ func main() {
 		pprof.StartCPUProfile(f)
 	}
 
-	if opts.banner {
+	if !opts.quiet {
 		showHeader(os.Stderr, opts.colorSafe || colorsOff)
 	}
 

@@ -112,7 +112,7 @@ bench-dir-sweep: bench-dir-sweep-build
 	if [ "$(NO_CACHE)" = "1" ]; then extra="--no-cache"; fi; \
 	for w in $(DIR_SWEEP_VALUES); do \
 		echo "== dir-concurrency=$$w $$extra =="; \
-		/usr/bin/time -p $(BIN_PATH) --no-banner --time-only $$extra --dir-concurrency "$$w" "$(DIR_SWEEP_PATH)"; \
+		/usr/bin/time -p $(BIN_PATH) -q --time-only $$extra --dir-concurrency "$$w" "$(DIR_SWEEP_PATH)"; \
 	done
 
 bench-build: | $(BIN_DIR)

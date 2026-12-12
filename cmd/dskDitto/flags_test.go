@@ -141,15 +141,19 @@ func TestParseQuietOutputOptions(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		args       []string
-		banner     bool
+		quiet      bool
 		stats      bool
 		noAutoMark bool
 	}{
-		{name: "quiet by default"},
-		{name: "--banner", args: []string{"--banner"}, banner: true},
+		{name: "banner shown by default"},
+		{name: "-q hides the banner", args: []string{"-q"}, quiet: true},
+		{name: "--quiet hides the banner", args: []string{"--quiet"}, quiet: true},
+		{name: "--no-banner still hides the banner", args: []string{"--no-banner"}, quiet: true},
+		{name: "--banner is still accepted", args: []string{"--banner"}},
+		{name: "--banner does not override -q", args: []string{"--banner", "-q"}, quiet: true},
+		{name: "-q wins before --banner too", args: []string{"-q", "--banner"}, quiet: true},
 		{name: "--stats", args: []string{"--stats"}, stats: true},
 		{name: "--no-auto-mark", args: []string{"--no-auto-mark"}, noAutoMark: true},
-		{name: "--no-banner is still accepted", args: []string{"--no-banner"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			flag.CommandLine = flag.NewFlagSet("test", flag.ContinueOnError)
@@ -158,15 +162,15 @@ func TestParseQuietOutputOptions(t *testing.T) {
 
 			opts := parseOptions()
 
-			if opts.banner != tt.banner || opts.stats != tt.stats || opts.noAutoMark != tt.noAutoMark {
-				t.Fatalf("banner=%v stats=%v noAutoMark=%v, want %v %v %v",
-					opts.banner, opts.stats, opts.noAutoMark, tt.banner, tt.stats, tt.noAutoMark)
+			if opts.quiet != tt.quiet || opts.stats != tt.stats || opts.noAutoMark != tt.noAutoMark {
+				t.Fatalf("quiet=%v stats=%v noAutoMark=%v, want %v %v %v",
+					opts.quiet, opts.stats, opts.noAutoMark, tt.quiet, tt.stats, tt.noAutoMark)
 			}
 		})
 	}
 }
 
-func TestDeprecatedNoBannerIsLeftOutOfHelp(t *testing.T) {
+func TestBannerFlagsInHelp(t *testing.T) {
 	originalFlags, originalRegistry, originalArgs := flag.CommandLine, flagRegistry, os.Args
 	t.Cleanup(func() {
 		flag.CommandLine, flagRegistry, os.Args = originalFlags, originalRegistry, originalArgs
@@ -177,9 +181,19 @@ func TestDeprecatedNoBannerIsLeftOutOfHelp(t *testing.T) {
 
 	parseOptions()
 
+	quietListed := false
 	for _, meta := range flagRegistry {
-		if meta.long == "no-banner" {
-			t.Fatalf("expected --no-banner to be hidden from --help and completion")
+		switch meta.long {
+		case "no-banner", "banner":
+			t.Fatalf("expected --%s to be hidden from --help and completion", meta.long)
+		case "quiet":
+			if meta.short != "q" {
+				t.Fatalf("expected --quiet to have the short form -q, got %q", meta.short)
+			}
+			quietListed = true
 		}
+	}
+	if !quietListed {
+		t.Fatalf("expected --quiet to be listed in --help and completion")
 	}
 }

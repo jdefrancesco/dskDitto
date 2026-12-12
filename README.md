@@ -86,7 +86,7 @@ Run `dskDitto --help` for the full, categorized reference (General, Filtering & 
 | ------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
 | `--version`               | `-v`  | Print the current version and exit                                                                  |
 | `--completion <shell>`    |       | Print a Bash or Zsh completion script and exit                                                      |
-| `--banner`                |       | Show the startup banner (off by default; the old `--no-banner` is still accepted and does nothing)  |
+| `--quiet`                 | `-q`  | Don't print the startup banner (the old `--no-banner` still works)                                  |
 | `--gui`                   | `-g`  | Review results in the experimental Raylib GUI instead of the default TUI; requires a GUI build      |
 | `--profile <file>`        |       | Write a CPU profile to the given file                                                               |
 | `--time-only`             |       | Exit immediately after the scan, printing only the elapsed time                                     |
@@ -129,7 +129,7 @@ Short and long forms are interchangeable and write to the same option, e.g. `-r 
 
 Press `Ctrl+C` at any time to abort a scan. When duplicates are removed or converted through the TUI or GUI, a confirmation dialog prevents accidental mass changes unless `--no-confirm` is set.
 
-A successful run is quiet. Progress, notes, warnings and `--stats` go to stderr, and stdout carries only results (`--text`, `--bullet`, `--version`, `--completion`), so you can pipe or redirect it. The progress spinner is shown only when stderr is a terminal and is erased when the scan ends.
+Apart from the banner, which `-q` hides, a successful run is quiet. The banner, progress, notes, warnings and `--stats` go to stderr, and stdout carries only results (`--text`, `--bullet`, `--version`, `--completion`), so you can pipe or redirect it. The progress spinner is shown only when stderr is a terminal and is erased when the scan ends.
 
 ### Duplicate removal, symlink, and reflink conversion
 
