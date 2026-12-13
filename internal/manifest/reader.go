@@ -13,7 +13,8 @@ func Read(path string) ([]Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open manifest %s: %w", path, err)
 	}
-	defer file.Close()
+	// Opened only to read, so a failed close loses nothing.
+	defer func() { _ = file.Close() }()
 
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)

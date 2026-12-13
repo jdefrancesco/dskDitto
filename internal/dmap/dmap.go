@@ -202,31 +202,34 @@ func (d *Dmap) PrintDmap() {
 
 // ShowResultsBullet will display duplicates held in our Dmap as
 // a bullet list..
-func (d *Dmap) ShowResultsBullet() {
-
-	var bl []pterm.BulletListItem
+func (d *Dmap) ShowResultsBullet() error {
 	for hash, files := range d.filesMap {
-
 		if uint(len(files)) < d.minDuplicates {
 			continue
 		}
 		info := d.MatchInfo(hash)
-		label := "Hash: "
-		value := info.Key
-		if info.Type == MatchName {
-			label = "Name: "
-		} else if info.Type == MatchFuzzy {
-			label = "Similar: "
-		}
-		pterm.Println(pterm.Green(label) + pterm.Cyan(value))
+		pterm.Println(pterm.Green(matchLabel(info.Type)) + pterm.Cyan(info.Key))
+		items := make([]pterm.BulletListItem, 0, len(files))
 		for _, f := range files {
-			blContent := pterm.BulletListItem{Level: 0, Text: f}
-			bl = append(bl, blContent)
+			items = append(items, pterm.BulletListItem{Level: 0, Text: f})
 		}
-		pterm.DefaultBulletList.WithItems(bl).Render()
-		bl = nil
+		if err := pterm.DefaultBulletList.WithItems(items).Render(); err != nil {
+			return fmt.Errorf("print duplicate group: %w", err)
+		}
 	}
+	return nil
+}
 
+// matchLabel names what a group's key is, for the bullet list.
+func matchLabel(matchType MatchType) string {
+	switch matchType {
+	case MatchName:
+		return "Name: "
+	case MatchFuzzy:
+		return "Similar: "
+	default:
+		return "Hash: "
+	}
 }
 
 func (d *Dmap) IsEmpty() bool {

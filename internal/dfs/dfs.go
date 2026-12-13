@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/jdefrancesco/dskDitto/internal/dsklog"
 
@@ -138,7 +137,8 @@ func (d *Dfile) hashFile(options HashOptions) error {
 	if err != nil {
 		return fmt.Errorf("failed to open file %s: %w", d.fileName, err)
 	}
-	defer f.Close()
+	// Opened only to read, so a failed close loses nothing.
+	defer func() { _ = f.Close() }()
 	if options.NoCache {
 		if err := setNoCacheFD(f.Fd()); err != nil {
 			dsklog.Dlogger.Debugf("Failed to enable no-cache for %s: %v", d.fileName, err)
@@ -224,39 +224,6 @@ func HashFileSampleWithOptions(path string, size int64, algo HashAlgorithm, opti
 	sum := h.Sum(nil)
 	copy(sample.Digest[:], sum)
 	return sample, nil
-}
-
-func hashFD(h hash.Hash, fd int, buf []byte, size int64) error {
-	remaining := size
-	for remaining > 0 {
-		want := len(buf)
-		if remaining < int64(want) {
-			want = int(remaining)
-		}
-		n, err := readFD(fd, buf[:want])
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return io.ErrUnexpectedEOF
-		}
-		_, _ = h.Write(buf[:n])
-		remaining -= int64(n)
-	}
-	return nil
-}
-
-func readFD(fd int, buf []byte) (int, error) {
-	for {
-		n, err := syscall.Read(fd, buf)
-		if err == syscall.EINTR {
-			continue
-		}
-		if err != nil {
-			return n, err
-		}
-		return n, nil
-	}
 }
 
 func openScopedReadFile(path string) (*os.File, error) {

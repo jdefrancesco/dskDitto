@@ -22,7 +22,7 @@ func TestGenerateConfirmationCodes(t *testing.T) {
 			t.Errorf("Generated code length out of bounds: got %d, want between 5 and 8", len(code))
 		}
 		for _, c := range code {
-			if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			if !strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", c) {
 				t.Errorf("Generated code contains invalid character: %q", c)
 			}
 		}

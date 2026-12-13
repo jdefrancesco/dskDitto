@@ -110,7 +110,7 @@ func TestRenderImageANSIWithWarmPalette(t *testing.T) {
 		t.Fatalf("expected foreground colors in output")
 	}
 
-	var minR, maxR, minG, maxG, minB, maxB int = 255, 0, 255, 0, 255, 0
+	minR, maxR, minG, maxG, minB, maxB := 255, 0, 255, 0, 255, 0
 	for _, c := range colors {
 		if c[0] < minR {
 			minR = c[0]
@@ -169,7 +169,11 @@ func TestRenderImageANSIToTerminal(t *testing.T) {
 	if err != nil {
 		t.Skipf("unable to open /dev/tty: %v", err)
 	}
-	defer tty.Close()
+	defer func() {
+		if err := tty.Close(); err != nil {
+			t.Errorf("close /dev/tty: %v", err)
+		}
+	}()
 
 	origStdout := os.Stdout
 	defer func() { os.Stdout = origStdout }()
@@ -178,7 +182,9 @@ func TestRenderImageANSIToTerminal(t *testing.T) {
 	img := mustLoadFixtureImageByName(t, "image.png")
 	opts := Options{Width: 80, EnableShadow: false, PaletteBits: 8}
 	RenderImageANSI(img, opts)
-	fmt.Fprintln(tty)
+	if _, err := fmt.Fprintln(tty); err != nil {
+		t.Fatalf("write to /dev/tty: %v", err)
+	}
 }
 
 func expectedLineCount(img image.Image, opts Options) int {
@@ -230,7 +236,11 @@ func renderImageANSIToString(t testing.TB, img image.Image, opts Options) string
 	if err != nil {
 		t.Fatalf("failed to create pipe: %v", err)
 	}
-	defer r.Close()
+	defer func() {
+		if err := r.Close(); err != nil {
+			t.Errorf("close pipe: %v", err)
+		}
+	}()
 
 	origStdout := os.Stdout
 	defer func() { os.Stdout = origStdout }()
@@ -245,7 +255,9 @@ func renderImageANSIToString(t testing.TB, img image.Image, opts Options) string
 
 	RenderImageANSI(img, opts)
 
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe: %v", err)
+	}
 	if err := <-copyDone; err != nil {
 		t.Fatalf("failed to read render output: %v", err)
 	}
@@ -267,7 +279,8 @@ func loadFixtureImage(name string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	// Opened only to read, so a failed close loses nothing.
+	defer func() { _ = f.Close() }()
 
 	img, _, err := image.Decode(f)
 	if err != nil {

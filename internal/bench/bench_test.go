@@ -446,7 +446,11 @@ func makeSizedFile(tb testing.TB, dir, name string, size int) string {
 	if err != nil {
 		tb.Fatalf("create %s: %v", path, err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			tb.Fatalf("close file: %v", err)
+		}
+	}()
 
 	if size == 0 {
 		return path

@@ -41,6 +41,19 @@ func signalHandler(ctx context.Context, sig os.Signal) {
 	}
 }
 
+// stopCPUProfile ends CPU profiling started on f and closes f, reporting a
+// failed close since the profile may then be incomplete. A nil f means no
+// profile was started.
+func stopCPUProfile(f *os.File, path string) {
+	if f == nil {
+		return
+	}
+	pprof.StopCPUProfile()
+	if err := f.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "close CPU profile %s: %v\n", path, err)
+	}
+}
+
 func main() {
 	opts := parseOptions()
 	if opts.completionSet {
@@ -116,13 +129,18 @@ func main() {
 	colorsOff := setupColors(opts)
 
 	// Enable CPU profiling
+	var cpuProfileFile *os.File
 	if opts.cpuProfile != "" {
 		f, err := os.Create(opts.cpuProfile)
 		if err != nil {
-			dsklog.Dlogger.Info("profile failed")
+			fmt.Fprintf(os.Stderr, "create CPU profile %s: %v\n", opts.cpuProfile, err)
 			os.Exit(1)
 		}
-		pprof.StartCPUProfile(f)
+		if err := pprof.StartCPUProfile(f); err != nil {
+			fmt.Fprintf(os.Stderr, "start CPU profile: %v\n", err)
+			os.Exit(1)
+		}
+		cpuProfileFile = f
 	}
 
 	if !opts.quiet {
@@ -320,7 +338,7 @@ func main() {
 
 	// Stop profiling after this point. Profile data should now be
 	// written to disk.
-	pprof.StopCPUProfile()
+	stopCPUProfile(cpuProfileFile, opts.cpuProfile)
 
 	if scanSummaryWanted(opts) {
 		writeScanSummary(os.Stderr, stats, fuzzyMode, shallowMode)

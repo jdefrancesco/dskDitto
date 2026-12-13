@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"strings"
 	"testing"
 
@@ -377,4 +379,28 @@ func TestAddFuzzyContentGroups(t *testing.T) {
 	if !foundFuzzy {
 		t.Fatalf("expected fuzzy match type in dmap")
 	}
+}
+
+func TestStopCPUProfileWritesAndClosesTheProfile(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "cpu.prof"))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		t.Fatalf("start profile: %v", err)
+	}
+
+	stopCPUProfile(f, f.Name())
+
+	if _, err := f.Write([]byte("x")); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("expected the profile file to be closed, write err = %v", err)
+	}
+	info, err := os.Stat(f.Name())
+	if err != nil || info.Size() == 0 {
+		t.Fatalf("expected profile data on disk, size=%v err=%v", info, err)
+	}
+}
+
+func TestStopCPUProfileWithoutAProfileDoesNothing(t *testing.T) {
+	stopCPUProfile(nil, "")
 }

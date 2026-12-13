@@ -137,11 +137,9 @@ CollectLoop:
 		dsklog.Dlogger.Debugf("Added %d fuzzy content groups; skipped %d files during signature stage", addedGroups, skippedBySignature)
 	} else if shallowMode {
 		addedGroups, skippedByName := addNameOnlyGroups(dMap, nameGroups, minDups)
-		nameGroups = nil
 		dsklog.Dlogger.Debugf("Added %d shallow filename groups; skipped %d files with unique names", addedGroups, skippedByName)
 	} else {
 		sampleList, skippedBySize := eligibleHashCandidates(sizeGroups, minDups, singleFileMode)
-		sizeGroups = nil
 		dsklog.Dlogger.Debugf("Skipped %d files with unique sizes before sample hashing", skippedBySize)
 		sampledFiles, fullHashedFiles = runContentPipeline(ctx, dMap, sampleList, minDups, singleTarget, hashAlgo, hashOptions, tickC, updateProgress)
 	}

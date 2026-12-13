@@ -32,19 +32,19 @@ func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgor
 		linkedPaths, linkErr := dMap.LinkDuplicates(keepCount)
 		fmt.Fprintf(os.Stderr, "Converted %d duplicate files to symlinks, kept %d real file(s) per group.\n", len(linkedPaths), keepCount)
 		if linkErr != nil {
-			return fmt.Errorf("Linking completed with errors: %w", linkErr)
+			return fmt.Errorf("linking completed with errors: %w", linkErr)
 		}
 	case keepCount > 0 && opts.reflinkMode:
 		reflinkedPaths, reflinkErr := dMap.ReflinkDuplicates(keepCount)
 		fmt.Fprintf(os.Stderr, "Converted %d duplicate files to reflinks, kept %d real file(s) per group.\n", len(reflinkedPaths), keepCount)
 		if reflinkErr != nil {
-			return fmt.Errorf("Reflinking completed with errors: %w", reflinkErr)
+			return fmt.Errorf("reflinking completed with errors: %w", reflinkErr)
 		}
 	case keepCount > 0:
 		removedPaths, removeErr := dMap.RemoveDuplicates(keepCount)
 		fmt.Fprintf(os.Stderr, "Removed %d duplicate files, kept %d per group.\n", len(removedPaths), keepCount)
 		if removeErr != nil {
-			return fmt.Errorf("Removal completed with errors: %w", removeErr)
+			return fmt.Errorf("removal completed with errors: %w", removeErr)
 		}
 	case opts.csvOut != "":
 		infoMsg.Printf("Writing CSV to %s...\n", opts.csvOut)
@@ -63,7 +63,9 @@ func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgor
 	case opts.textOutput:
 		dMap.PrintDmap()
 	case opts.showBullets:
-		dMap.ShowResultsBullet()
+		if err := dMap.ShowResultsBullet(); err != nil {
+			return err
+		}
 	case opts.gui:
 		if err := launchGUI(dMap, viewOptions(opts), applyOptions); err != nil {
 			return err

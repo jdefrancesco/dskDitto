@@ -2,6 +2,7 @@ package utils
 
 import (
 	"fmt"
+	"math"
 	"testing"
 )
 
@@ -66,5 +67,20 @@ func TestParseSize(t *testing.T) {
 		if _, err := ParseSize(input); err == nil {
 			t.Errorf("ParseSize(%q) expected error, got nil", input)
 		}
+	}
+}
+
+func TestToUint64(t *testing.T) {
+	if got, ok := ToUint64(int32(42)); !ok || got != 42 {
+		t.Errorf("ToUint64(int32(42)) = %d, %v; want 42, true", got, ok)
+	}
+	if got, ok := ToUint64(int32(-1)); ok || got != 0 {
+		t.Errorf("ToUint64(int32(-1)) = %d, %v; want 0, false", got, ok)
+	}
+	if got, ok := ToUint64(uint64(math.MaxUint64)); !ok || got != math.MaxUint64 {
+		t.Errorf("ToUint64(MaxUint64) = %d, %v; want MaxUint64, true", got, ok)
+	}
+	if got, ok := ToUint64(int64(math.MinInt64)); ok || got != 0 {
+		t.Errorf("ToUint64(MinInt64) = %d, %v; want 0, false", got, ok)
 	}
 }

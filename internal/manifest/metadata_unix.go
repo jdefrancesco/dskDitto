@@ -5,6 +5,8 @@ package manifest
 import (
 	"os"
 	"syscall"
+
+	"github.com/jdefrancesco/dskDitto/pkg/utils"
 )
 
 func fileIdentity(info os.FileInfo) (uint64, uint64) {
@@ -15,8 +17,10 @@ func fileIdentity(info os.FileInfo) (uint64, uint64) {
 	if !ok {
 		return 0, 0
 	}
-	if stat.Dev < 0 {
+	// Device numbers are signed on some systems and unsigned on others.
+	dev, ok := utils.ToUint64(stat.Dev)
+	if !ok {
 		return 0, stat.Ino
 	}
-	return uint64(stat.Dev), stat.Ino
+	return dev, stat.Ino
 }

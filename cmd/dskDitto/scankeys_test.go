@@ -46,12 +46,7 @@ func TestReadQuitKeyStopsAtTheFirstQ(t *testing.T) {
 }
 
 func TestWatchScanKeysIsANoOpWhenNotWanted(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	defer r.Close()
-	defer w.Close()
+	r, w := newKeyPipe(t)
 
 	stop := watchScanKeys(r, false, func() { t.Fatalf("quit should not be called") })
 	stop()
@@ -63,12 +58,7 @@ func TestWatchScanKeysIsANoOpWhenNotWanted(t *testing.T) {
 }
 
 func TestWatchScanKeysIgnoresInputThatIsNotATerminal(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	defer r.Close()
-	defer w.Close()
+	r, _ := newKeyPipe(t)
 
 	stop := watchScanKeys(r, true, func() { t.Fatalf("quit should not be called") })
 	defer stop()
@@ -120,8 +110,11 @@ func newKeyPipe(t *testing.T) (*os.File, *os.File) {
 		t.Fatalf("pipe: %v", err)
 	}
 	t.Cleanup(func() {
-		r.Close()
-		w.Close()
+		for _, f := range []*os.File{r, w} {
+			if err := f.Close(); err != nil {
+				t.Errorf("close pipe: %v", err)
+			}
+		}
 	})
 	return r, w
 }

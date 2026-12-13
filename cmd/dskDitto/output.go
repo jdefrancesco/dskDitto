@@ -85,7 +85,8 @@ func (p *spinnerProgress) draw(frame string) {
 	p.mu.Lock()
 	text := p.text
 	p.mu.Unlock()
-	fmt.Fprintf(p.w, "%s%s %s", clearLine, pterm.LightCyan(frame), text)
+	// A frame that fails to draw is simply skipped; the next one tries again.
+	_, _ = fmt.Fprintf(p.w, "%s%s %s", clearLine, pterm.LightCyan(frame), text)
 }
 
 func (p *spinnerProgress) update(text string) {
@@ -98,7 +99,8 @@ func (p *spinnerProgress) stop() {
 	p.stopOnce.Do(func() {
 		close(p.done)
 		p.wg.Wait()
-		fmt.Fprint(p.w, clearLine)
+		// Erasing the progress line is cosmetic, so a failure is not reported.
+		_, _ = fmt.Fprint(p.w, clearLine)
 	})
 }
 

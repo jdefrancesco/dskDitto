@@ -1,7 +1,6 @@
 package dmap
 
 import (
-	"crypto/sha256"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
@@ -165,9 +165,7 @@ func FuzzDigestFromHex(f *testing.F) {
 		isValidHex := len(hexStr) == 64
 		if isValidHex {
 			for _, c := range hexStr {
-				if !((c >= '0' && c <= '9') ||
-					(c >= 'a' && c <= 'f') ||
-					(c >= 'A' && c <= 'F')) {
+				if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
 					isValidHex = false
 					break
 				}
@@ -179,9 +177,9 @@ func FuzzDigestFromHex(f *testing.F) {
 				t.Errorf("Expected valid hex %q to succeed, got error: %v", hexStr, err)
 			}
 
-			// No non-zero requirement! Zero digest is valid.
-			if len(hash) != sha256.Size {
-				t.Errorf("Expected digest size %d, got %d", sha256.Size, len(hash))
+			// The digest must hold exactly the bytes spelled out. Zero is valid.
+			if got := fmt.Sprintf("%x", hash); got != strings.ToLower(hexStr) {
+				t.Errorf("DigestFromHex(%q) = %s, want the same bytes back", hexStr, got)
 			}
 
 		} else {
@@ -407,7 +405,11 @@ func TestExportJSONAndCSV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open CSV: %v", err)
 	}
-	defer csvFile.Close()
+	defer func() {
+		if err := csvFile.Close(); err != nil {
+			t.Errorf("close CSV: %v", err)
+		}
+	}()
 
 	reader := csv.NewReader(csvFile)
 	rows, err := reader.ReadAll()

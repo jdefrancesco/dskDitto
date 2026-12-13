@@ -35,13 +35,15 @@ func SignatureFromFile(path string, maxReadBytes int64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer root.Close()
+	// Opened only to read, so a failed close loses nothing.
+	defer func() { _ = root.Close() }()
 
 	f, err := root.Open(fileName)
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	// Opened only to read, so a failed close loses nothing.
+	defer func() { _ = f.Close() }()
 
 	buf, err := io.ReadAll(io.LimitReader(f, maxReadBytes))
 	if err != nil {

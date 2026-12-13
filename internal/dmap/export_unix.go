@@ -40,7 +40,8 @@ func openFileSecure(absPath, dirPath, fileName string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open directory %s: %w", dirPath, err)
 	}
-	defer dirHandle.Close()
+	// Opened only to read, so a failed close loses nothing.
+	defer func() { _ = dirHandle.Close() }()
 
 	dirfd, err := fdUintptrToInt(dirHandle.Fd())
 	if err != nil {

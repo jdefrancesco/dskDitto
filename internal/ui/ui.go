@@ -10,7 +10,6 @@ import (
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
 	"github.com/jdefrancesco/dskDitto/internal/dsklog"
 	"github.com/jdefrancesco/dskDitto/internal/dupview"
-	"github.com/jdefrancesco/dskDitto/pkg/utils"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -75,8 +74,6 @@ const (
 	nodeGroup nodeType = iota
 	nodeFile
 )
-
-type fileStatus = dupview.FileStatus
 
 const (
 	fileStatusPending   = dupview.FileStatusPending
@@ -747,11 +744,6 @@ func (m *model) processReflink() {
 	m.deleteResult = result
 }
 
-// markedEntries return a slice of files selected (marked) for removal.
-func (m *model) markedEntries() []*fileEntry {
-	return dupview.MarkedEntries(m.groups)
-}
-
 func (m *model) countMarked() int {
 	return dupview.CountMarked(m.groups)
 }
@@ -1022,43 +1014,6 @@ func (m *model) recordGroupFocus() {
 		return
 	}
 	m.lastGroupIdx = node.group
-}
-
-func (m *model) hasSelectedGroupInfo() bool {
-	return m.lastGroupIdx >= 0 && m.lastGroupIdx < len(m.groups)
-}
-
-func (m *model) selectedGroupInfoLine() string {
-	if !m.hasSelectedGroupInfo() {
-		return ""
-	}
-	group := m.groups[m.lastGroupIdx]
-	if group == nil {
-		return ""
-	}
-	count := len(group.Files)
-	if count == 0 {
-		return ""
-	}
-	prefix := fmt.Sprintf("Selected group: %d files • Total size: ", count)
-	size := utils.DisplaySize(group.TotalSz)
-	// Make the size pop using an existing bold highlight style.
-	return footerStyle.Render(prefix) + confirmCodeStyle.Render(size)
-}
-
-func estimateGroupTotalSize(files []string) uint64 {
-	return dupview.EstimateGroupTotalSize(nil, files)
-}
-
-// formatGroupTitle builds the label for a digest-based group: a short hash prefix, the file count, and the total size.
-func formatGroupTitle(hash dmap.Digest, count int, totalSize uint64) string {
-	return dupview.FormatGroupTitle(hash, dmap.MatchInfo{Type: dmap.MatchContent, Key: fmt.Sprintf("%x", hash)}, count, totalSize)
-}
-
-// autoMarkGroup marks all but one in the duplicate group. For UX, assumes users will want
-// to probably keep at least one of the files.
-func autoMarkGroup(group *duplicateGroup) {
-	dupview.AutoMarkGroup(group)
 }
 
 func isAlphaNumeric(r rune) bool {

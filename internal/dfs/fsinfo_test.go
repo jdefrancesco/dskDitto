@@ -1,8 +1,10 @@
 package dfs
 
 import (
-	_ "fmt"
+	"bytes"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jdefrancesco/dskDitto/internal/dsklog"
@@ -16,7 +18,29 @@ func TestMain(m *testing.M) {
 
 // Check if we can correctly enumerate disk information.
 func TestListFileSystems(t *testing.T) {
-	ListFileSystems()
+	var out bytes.Buffer
+
+	if err := ListFileSystems(&out); err != nil {
+		t.Fatalf("ListFileSystems: %v", err)
+	}
+
+	if !strings.HasPrefix(out.String(), "Filesystem") {
+		t.Fatalf("expected the table header first, got %q", out.String())
+	}
+	if strings.Count(out.String(), "\n") < 2 {
+		t.Fatalf("expected at least one filesystem row, got %q", out.String())
+	}
+}
+
+// failingWriter fails every write, like a closed pipe.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func TestListFileSystemsReportsWriteErrors(t *testing.T) {
+	if err := ListFileSystems(failingWriter{}); err == nil {
+		t.Fatalf("expected the write error to be returned")
+	}
 }
 
 func TestGetFileUidGid(t *testing.T) {
@@ -34,18 +58,19 @@ func TestGetFileUidGid(t *testing.T) {
 }
 func TestGetFileSize(t *testing.T) {
 	// Create a temporary file
-	tmpFile, err := os.CreateTemp("", "testfile")
+	tmpFile, err := os.CreateTemp(t.TempDir(), "testfile")
 	if err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
 	}
-	defer os.Remove(tmpFile.Name())
 
 	// Write some data to the file
 	data := []byte("hello world")
 	if _, err := tmpFile.Write(data); err != nil {
 		t.Fatalf("failed to write to temp file: %v", err)
 	}
-	tmpFile.Close()
+	if err := tmpFile.Close(); err != nil {
+		t.Fatalf("failed to close temp file: %v", err)
+	}
 
 	// Test: valid file
 	got := GetFileSize(tmpFile.Name())

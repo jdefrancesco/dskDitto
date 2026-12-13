@@ -215,7 +215,6 @@ func runContentPipeline(
 	}
 
 	directFiles, fullHashList, skippedBySample := eligibleSampleCandidates(sampleGroups, minDups, singleFileMode)
-	sampleGroups = nil
 	dsklog.Dlogger.Debugf("Skipped %d files with unique samples before full hashing", skippedBySample)
 
 	for _, file := range directFiles {

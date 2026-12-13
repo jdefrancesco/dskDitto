@@ -156,7 +156,8 @@ func CopyFile(src, dst string, mode fs.FileMode) error {
 	if err != nil {
 		return fmt.Errorf("open source %s: %w", src, err)
 	}
-	defer srcFile.Close()
+	// Opened only to read, so a failed close loses nothing.
+	defer func() { _ = srcFile.Close() }()
 
 	dstDir := filepath.Dir(dst)
 	if err := os.MkdirAll(dstDir, 0o750); err != nil {

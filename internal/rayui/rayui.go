@@ -42,7 +42,6 @@ var (
 	colorHeaderDeep = rl.NewColor(8, 55, 49, 255)
 	colorHeaderText = rl.NewColor(250, 252, 252, 255)
 	colorSurface    = rl.NewColor(255, 255, 255, 255)
-	colorSubtle     = rl.NewColor(240, 244, 247, 255)
 	colorBorder     = rl.NewColor(210, 220, 229, 255)
 	colorBorderSoft = rl.NewColor(228, 235, 241, 255)
 	colorText       = rl.NewColor(17, 24, 39, 255)
@@ -57,7 +56,6 @@ var (
 	colorDanger     = rl.NewColor(185, 28, 28, 255)
 	colorWarning    = rl.NewColor(180, 83, 9, 255)
 	colorDangerBtn  = rl.NewColor(248, 113, 113, 255) // Soft red color for Delete button
-	colorDangerSoft = rl.NewColor(254, 226, 226, 255)
 	colorDisabled   = rl.NewColor(232, 238, 244, 255)
 )
 
@@ -1290,13 +1288,6 @@ func measureText(text string, size int32) float32 {
 	return rl.MeasureTextEx(activeFonts.regularFont(), text, float32(size), 0).X
 }
 
-func measureMonoText(text string, size int32) float32 {
-	if text == "" {
-		return 0
-	}
-	return rl.MeasureTextEx(activeFonts.monoFont(), text, float32(size), 0).X
-}
-
 func measureHashHeaderText(text string, size int32) float32 {
 	if text == "" {
 		return 0
@@ -1317,13 +1308,6 @@ func truncateHashHeaderText(text string, size int32, maxWidth float32) string {
 	}
 	return truncateMeasuredText(text, size, maxWidth, measureHashHeaderText)
 }
-
-// func truncateMonoText(text string, size int32, maxWidth float32) string {
-// 	if maxWidth <= 0 {
-// 		return ""
-// 	}
-// 	return truncateMeasuredText(text, size, maxWidth, measureMonoText)
-// }
 
 func truncateMeasuredText(text string, size int32, maxWidth float32, measure func(string, int32) float32) string {
 	if measure(text, size) <= maxWidth {

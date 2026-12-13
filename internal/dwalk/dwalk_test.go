@@ -395,7 +395,11 @@ func truncateFile(t *testing.T, path string, size int64) {
 	if err != nil {
 		t.Fatalf("failed to create sparse file: %v", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close sparse file: %v", err)
+		}
+	}()
 
 	if err := f.Truncate(size); err != nil {
 		t.Fatalf("failed to truncate sparse file: %v", err)

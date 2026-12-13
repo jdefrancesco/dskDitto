@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,7 +18,10 @@ func TestStatusMessagesGoToStderr(t *testing.T) {
 		"error":   errorMsg.Writer,
 		"warning": warnMsg.Writer,
 	} {
-		if writer != os.Stderr {
+		// Compare descriptors, not os.Stderr: go test -json points os.Stderr
+		// at stdout while the printers keep the real stderr.
+		file, ok := writer.(*os.File)
+		if !ok || file.Fd() != uintptr(syscall.Stderr) {
 			t.Fatalf("%s messages should go to stderr", name)
 		}
 	}
@@ -105,7 +109,11 @@ func TestIsTerminalIsFalseForAFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close file: %v", err)
+		}
+	}()
 
 	if isTerminal(f) {
 		t.Fatalf("expected a regular file not to count as a terminal")

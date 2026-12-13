@@ -3,7 +3,6 @@
 package main
 
 import (
-	"os"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -29,12 +28,7 @@ func TestKeyModeTermiosReadsKeysWithoutEcho(t *testing.T) {
 }
 
 func TestEnterKeyModeRefusesAPipe(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("pipe: %v", err)
-	}
-	defer r.Close()
-	defer w.Close()
+	r, _ := newKeyPipe(t)
 
 	if _, err := enterKeyMode(int(r.Fd())); err == nil {
 		t.Fatalf("expected an error for a pipe")

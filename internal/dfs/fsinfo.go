@@ -4,11 +4,13 @@ package dfs
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
 
 	"github.com/jdefrancesco/dskDitto/internal/dsklog"
+	"github.com/jdefrancesco/dskDitto/pkg/utils"
 
 	sigar "github.com/cloudfoundry/gosigar"
 )
@@ -35,18 +37,20 @@ type DFileStat struct {
 // This includes UID/Filesize/etc.
 func GetDFileStat(info os.FileInfo) (*DFileStat, error) {
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		statDev := stat.Dev
-		if stat.Dev < 0 || stat.Rdev < 0 {
+		// Device numbers are signed on some systems and unsigned on others.
+		dev, devOK := utils.ToUint64(stat.Dev)
+		rdev, rdevOK := utils.ToUint64(stat.Rdev)
+		if !devOK || !rdevOK {
 			return nil, fmt.Errorf("device values are negative: dev=%d rdev=%d", stat.Dev, stat.Rdev)
 		}
 		return &DFileStat{
-			Dev:     uint64(statDev),
+			Dev:     dev,
 			Inode:   stat.Ino,
 			Nlink:   uint64(stat.Nlink),
 			Mode:    uint32(stat.Mode),
 			Uid:     stat.Uid,
 			Gid:     stat.Gid,
-			Rdev:    uint64(stat.Rdev),
+			Rdev:    rdev,
 			Size:    stat.Size,
 			Blksize: int64(stat.Blksize),
 			Blocks:  stat.Blocks,
@@ -57,32 +61,42 @@ func GetDFileStat(info os.FileInfo) (*DFileStat, error) {
 
 }
 
-// List filesystems on machine
-func ListFileSystems() bool {
+// unknownSize stands in for the sizes of a filesystem whose usage cannot be read.
+const unknownSize = "-"
 
+// ListFileSystems writes a table of the mounted filesystems and their usage
+// to w. A filesystem whose usage cannot be read is listed without sizes.
+func ListFileSystems(w io.Writer) error {
 	fsList := sigar.FileSystemList{}
-	fsList.Get()
-
-	fmt.Fprintf(os.Stdout, OutputFormat,
-		"Filesystem", "Size", "Used", "Avail", "Use%", "Mounted On")
-
-	for _, fs := range fsList.List {
-		dirName := fs.DirName
-		usage := sigar.FileSystemUsage{}
-		usage.Get(dirName)
-
-		fmt.Fprintf(os.Stdout, OutputFormat,
-			fs.DevName,
-			formatSize(usage.Total),
-			formatSize(usage.Used),
-			formatSize(usage.Avail),
-			sigar.FormatPercent(usage.UsePercent()),
-			dirName)
-
+	if err := fsList.Get(); err != nil {
+		return fmt.Errorf("list filesystems: %w", err)
 	}
 
-	// For our Example test harness
-	return true
+	if _, err := fmt.Fprintf(w, OutputFormat, "Filesystem", "Size", "Used", "Avail", "Use%", "Mounted On"); err != nil {
+		return fmt.Errorf("write filesystem table: %w", err)
+	}
+	for _, fs := range fsList.List {
+		if _, err := fmt.Fprint(w, fileSystemRow(fs)); err != nil {
+			return fmt.Errorf("write filesystem table: %w", err)
+		}
+	}
+	return nil
+}
+
+// fileSystemRow formats one line of the ListFileSystems table.
+func fileSystemRow(fs sigar.FileSystem) string {
+	usage := sigar.FileSystemUsage{}
+	if err := usage.Get(fs.DirName); err != nil {
+		dsklog.Dlogger.Debugf("read usage of %s: %v", fs.DirName, err)
+		return fmt.Sprintf(OutputFormat, fs.DevName, unknownSize, unknownSize, unknownSize, unknownSize, fs.DirName)
+	}
+	return fmt.Sprintf(OutputFormat,
+		fs.DevName,
+		formatSize(usage.Total),
+		formatSize(usage.Used),
+		formatSize(usage.Avail),
+		sigar.FormatPercent(usage.UsePercent()),
+		fs.DirName)
 }
 
 // formatSize will make out sizes more human friendly

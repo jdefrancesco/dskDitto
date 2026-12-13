@@ -7,12 +7,7 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
-	"log"
 	"math"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 )
 
 // EXAMPLE
@@ -304,52 +299,6 @@ func RenderImageANSI(img image.Image, opts Options) {
 		fmt.Print("\x1b[0m\n")
 	}
 	fmt.Print("\x1b[0m") // final reset
-}
-
-func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: image.(png|jpg) [width]")
-		os.Exit(2)
-	}
-
-	inputPath := filepath.Clean(os.Args[1])
-	if inputPath == "" || inputPath == "." || inputPath == ".." {
-		fmt.Fprintln(os.Stderr, "invalid input path")
-		os.Exit(2)
-	}
-	if filepath.IsAbs(inputPath) {
-		fmt.Fprintln(os.Stderr, "absolute input paths are not allowed")
-		os.Exit(2)
-	}
-	if inputPath == ".." || strings.HasPrefix(inputPath, ".."+string(os.PathSeparator)) {
-		fmt.Fprintln(os.Stderr, "input path escapes working directory")
-		os.Exit(2)
-	}
-
-	// #nosec G703 -- CLI helper: user supplies a local path to read.
-	f, err := os.Open(inputPath)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer f.Close()
-
-	img, _, err := image.Decode(f)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	opts := Options{
-		Width:        64, // default
-		EnableShadow: true,
-		PaletteBits:  3, // 3 bits/channel ≈ 512 colors, nice retro
-	}
-	if len(os.Args) >= 3 {
-		if w, err := strconv.Atoi(os.Args[2]); err == nil && w > 0 {
-			opts.Width = w
-		}
-	}
-
-	RenderImageANSI(img, opts)
 }
 
 func bilerp(c00, c10, c01, c11 uint8, fx, fy float64) float64 {

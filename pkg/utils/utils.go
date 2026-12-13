@@ -229,3 +229,19 @@ func BoundedWorkerCount(total int, procMultiplier int) int {
 	workers = min(workers, MaxWorkerCount)
 	return min(workers, total)
 }
+
+// Integer is any built-in integer type.
+type Integer interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
+}
+
+// ToUint64 converts v to uint64 and reports false, with 0, when v is
+// negative. It suits values such as device numbers, whose type is signed on
+// some systems and unsigned on others.
+func ToUint64[T Integer](v T) (uint64, bool) {
+	if v < 0 {
+		return 0, false
+	}
+	return uint64(v), true
+}

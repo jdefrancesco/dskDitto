@@ -47,7 +47,9 @@ func setupColors(opts commandOptions) bool {
 // showHeader writes the dskDitto banner to w.
 // When safe is true, it avoids explicit colors to maximize contrast across themes.
 func showHeader(w io.Writer, safe bool) {
-	fmt.Fprintln(w)
+	// The banner is decoration on stderr: failing to draw it is no reason to
+	// stop, so write errors are not reported.
+	_, _ = fmt.Fprintln(w)
 
 	leftStyle := pterm.NewStyle(pterm.FgLightGreen)
 	rightStyle := pterm.NewStyle(pterm.FgLightWhite)
@@ -56,7 +58,7 @@ func showHeader(w io.Writer, safe bool) {
 		rightStyle = pterm.NewStyle()
 	}
 
-	pterm.DefaultBigText.WithWriter(w).WithLetters(
+	_ = pterm.DefaultBigText.WithWriter(w).WithLetters(
 		putils.LettersFromStringWithStyle("dsk", leftStyle),
 		putils.LettersFromStringWithStyle("Ditto", rightStyle),
 	).Render()

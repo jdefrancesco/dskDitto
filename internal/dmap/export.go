@@ -32,7 +32,7 @@ type exportSummary struct {
 }
 
 // WriteJSON writes duplicate groups that satisfy the minimum duplicate threshold to a JSON file.
-func (d *Dmap) WriteJSON(path string) error {
+func (d *Dmap) WriteJSON(path string) (err error) {
 	summary := d.collectExportSummary()
 	data, err := json.MarshalIndent(summary, "", "  ")
 	if err != nil {
@@ -43,7 +43,7 @@ func (d *Dmap) WriteJSON(path string) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer closeWritten(file, path, &err)
 
 	if _, err := file.Write(data); err != nil {
 		return fmt.Errorf("write JSON file %s: %w", path, err)
@@ -52,13 +52,13 @@ func (d *Dmap) WriteJSON(path string) error {
 }
 
 // WriteCSV writes duplicate groups that satisfy the minimum duplicate threshold to a CSV file.
-func (d *Dmap) WriteCSV(path string) error {
+func (d *Dmap) WriteCSV(path string) (err error) {
 	summary := d.collectExportSummary()
 	file, err := secureOutputFile(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer closeWritten(file, path, &err)
 
 	writer := csv.NewWriter(file)
 	if err := writer.Write([]string{"match_type", "match_key", "hash", "duplicate_count", "path", "size_bytes"}); err != nil {
@@ -79,6 +79,15 @@ func (d *Dmap) WriteCSV(path string) error {
 		return fmt.Errorf("flush CSV writer: %w", err)
 	}
 	return nil
+}
+
+// closeWritten closes a file dskDitto wrote. A failed close can mean the
+// data never reached the disk, so it is reported through err, unless err
+// already holds an earlier failure.
+func closeWritten(file *os.File, path string, err *error) {
+	if closeErr := file.Close(); closeErr != nil && *err == nil {
+		*err = fmt.Errorf("close %s: %w", path, closeErr)
+	}
 }
 
 // collectExportSummary builds an exportSummary containing deduplicated file groups,

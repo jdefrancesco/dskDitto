@@ -2,10 +2,6 @@
 // need to hash any file without an entry in the map.
 package dmap
 
-import (
-	"fmt"
-)
-
 type DFileSizeCache struct {
 	// A small store that keeps file sizes cached so we reference
 	// it in order to decide if hashing the entire file is necessary.
@@ -21,8 +17,4 @@ func NewDFileSizeCache() *DFileSizeCache {
 
 	fileCache.sizeMap = make(map[uint64]uint64)
 	return fileCache
-}
-
-func (b *DFileSizeCache) displayMap() {
-	fmt.Printf("%v+", b.sizeMap)
 }
