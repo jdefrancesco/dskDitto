@@ -127,7 +127,7 @@ Run `dskDitto --help` for the full, categorized reference (General, Filtering & 
 
 Short and long forms are interchangeable and write to the same option, e.g. `-r 1 -R` is identical to `--remove 1 --reflink`.
 
-Press `Ctrl+C` at any time to abort a scan. When duplicates are removed or converted through the TUI or GUI, a confirmation dialog prevents accidental mass changes unless `--no-confirm` is set.
+Press `q` or `Ctrl+C` at any time to abort a scan; other keys typed while it runs are ignored. When duplicates are removed or converted through the TUI or GUI, a confirmation dialog prevents accidental mass changes unless `--no-confirm` is set.
 
 Apart from the banner, which `-q` hides, a successful run is quiet. The banner, progress, notes, warnings and `--stats` go to stderr, and stdout carries only results (`--text`, `--bullet`, `--version`, `--completion`), so you can pipe or redirect it. The progress spinner is shown only when stderr is a terminal and is erased when the scan ends.
 
@@ -356,7 +356,7 @@ When the results open, every group has all but its first copy marked, ready to d
 | `?` | Show or hide the key help |
 | `q` / `Esc` | Quit |
 
-Files you delete or move in another window are picked up too: when you switch back to the terminal, dskDitto re-checks the listed files in the background. Files that are gone drop out of the list, groups left with a single file disappear, and the status line reports something like `12 files no longer exist; removed 3 groups.` If a group's kept copy was among them, the next copy becomes the one kept. If none of the listed files can be found, say because an external drive was unmounted, the list is left as it is and the status line says so; press `r` to drop them anyway.
+Files you delete or move in another window are picked up too: dskDitto re-checks the listed files in the background every few seconds, and right away when you switch back to the terminal. A long list on a slow disk is re-checked less often, so checking takes up no more than about a tenth of the time. Files that are gone drop out of the list, groups left with a single file disappear, and the status line reports something like `12 files no longer exist; removed 3 groups.` If a group's kept copy was among them, the next copy becomes the one kept. If none of the listed files can be found, say because an external drive was unmounted, the list is left as it is and the status line says so; press `r` to drop them anyway.
 
 ### Colors
 
@@ -388,7 +388,7 @@ Files you delete or move in another window are picked up too: when you switch ba
 
 GUI built with [Raylib](https://github.com/raysan5/raylib)
 
-The GUI follows the same rules as the TUI: `Space` / `M` or the box on a group row switches a whole group, `A` or **Keep one** marks all but one copy per group, and `r` or **Refresh** re-checks the files (`Shift+R` is still reflink). It also re-checks when its window regains focus.
+The GUI follows the same rules as the TUI: `Space` / `M` or the box on a group row switches a whole group, `A` or **Keep one** marks all but one copy per group, and `r` or **Refresh** re-checks the files (`Shift+R` is still reflink). It also re-checks every few seconds, and when its window regains focus.
 
 ## Benchmarks
 

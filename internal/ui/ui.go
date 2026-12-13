@@ -148,6 +148,9 @@ type model struct {
 	// refreshPending is set when a refresh was asked for while the help or a
 	// confirmation was open; it runs when the list is shown again.
 	refreshPending bool
+	// lastCheckTook is how long the last re-check ran; it spaces out the
+	// automatic ones.
+	lastCheckTook time.Duration
 
 	width  int
 	height int
@@ -174,7 +177,7 @@ func newModel(dMap *dmap.Dmap, viewOptions dupview.Options, applyOptions dupview
 }
 
 func (m *model) Init() tea.Cmd {
-	return nil
+	return m.scheduleAutoRefresh()
 }
 
 // Update our Bubble Tea view. Handle key presses and mouse
@@ -204,6 +207,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// elsewhere, so re-check the list.
 	case tea.FocusMsg:
 		return m, m.startRefresh(false)
+
+	// Not every terminal reports focus, so the list is also re-checked on a
+	// timer.
+	case autoRefreshMsg:
+		return m, tea.Batch(m.autoRefresh(), m.scheduleAutoRefresh())
 
 	case refreshDoneMsg:
 		m.applyRefresh(msg)

@@ -55,6 +55,13 @@ func scanFiles(ctx context.Context, dMap *dmap.Dmap, settings scanSettings) (sca
 	progress := startProgress(os.Stderr, isTerminal(os.Stderr))
 	defer progress.stop()
 	updateProgress := progress.update
+	// q stops the scan only when results also go to the terminal: with them
+	// piped to a pager, the pager is the one reading the keyboard.
+	stopKeys := watchScanKeys(os.Stdin, isTerminal(os.Stdout), func() {
+		progress.stop()
+		quitScan()
+	})
+	defer stopKeys()
 
 	// First collect cheap file metadata. Hashing waits until after this pass so
 	// unique file sizes never touch the expensive content path.

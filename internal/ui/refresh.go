@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jdefrancesco/dskDitto/internal/dupview"
 )
@@ -9,6 +11,27 @@ import (
 // that no longer exist.
 type refreshDoneMsg struct {
 	check dupview.RefreshCheck
+}
+
+// autoRefreshMsg says it is time for the next automatic re-check.
+type autoRefreshMsg struct{}
+
+// scheduleAutoRefresh sends autoRefreshMsg after a wait that grows with how
+// long the last check took.
+func (m *model) scheduleAutoRefresh() tea.Cmd {
+	return tea.Tick(dupview.NextAutoRefresh(m.lastCheckTook), func(time.Time) tea.Msg {
+		return autoRefreshMsg{}
+	})
+}
+
+// autoRefresh re-checks the list so files removed elsewhere drop out on
+// their own. It does nothing while the help or a confirmation is shown, or
+// while a check is already running; the next tick tries again.
+func (m *model) autoRefresh() tea.Cmd {
+	if m.mode != modeTree {
+		return nil
+	}
+	return m.startRefresh(false)
 }
 
 // startRefresh begins re-checking the listed files in the background. The
@@ -48,6 +71,7 @@ func (m *model) returnToTree() tea.Cmd {
 // on the row it was on, when that row is still listed.
 func (m *model) applyRefresh(msg refreshDoneMsg) {
 	m.refreshing = false
+	m.lastCheckTook = msg.check.Took
 	result, message := dupview.Refresh(m.groups, msg.check, m.minDuplicates)
 	if message != "" {
 		m.deleteResult = message

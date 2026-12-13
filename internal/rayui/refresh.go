@@ -2,12 +2,29 @@
 
 package rayui
 
-import "github.com/jdefrancesco/dskDitto/internal/dupview"
+import (
+	"time"
+
+	"github.com/jdefrancesco/dskDitto/internal/dupview"
+)
 
 // refreshDone carries the result of a background check for listed files
 // that no longer exist.
 type refreshDone struct {
 	check dupview.RefreshCheck
+}
+
+// autoRefresh re-checks the list on a timer, so files removed elsewhere drop
+// out even while the window keeps focus. When a confirmation is open or a
+// check is already running it waits for the next turn.
+func (a *app) autoRefresh(now time.Time) {
+	if now.Before(a.nextAutoRefresh) {
+		return
+	}
+	a.nextAutoRefresh = now.Add(dupview.NextAutoRefresh(a.lastCheckTook))
+	if a.mode == modeTree {
+		a.startRefresh(false)
+	}
 }
 
 // noteFocus starts a refresh when the window regains focus, since that is
@@ -60,6 +77,7 @@ func (a *app) pollRefresh() {
 // on the row it was on, when that row is still listed.
 func (a *app) applyRefresh(done refreshDone) {
 	a.refreshDone = nil
+	a.lastCheckTook = done.check.Took
 	result, message := dupview.Refresh(a.results.Groups, done.check, a.results.MinDuplicates)
 	if message != "" {
 		a.results.Result = message

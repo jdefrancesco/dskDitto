@@ -151,6 +151,10 @@ type app struct {
 	// refreshPending is set when a refresh was asked for during a
 	// confirmation; it runs once the confirmation closes.
 	refreshPending bool
+	// nextAutoRefresh is when the list is next re-checked on a timer, and
+	// lastCheckTook how long the last check ran, which spaces those out.
+	nextAutoRefresh time.Time
+	lastCheckTook   time.Duration
 }
 
 var activeFonts fontSet
@@ -193,6 +197,8 @@ func newApp(results *dupview.Model, applyOptions dupview.ApplyOptions) *app {
 		applyOptions: applyOptions,
 		lastClickIdx: -1,
 		lastGroupIdx: -1,
+		// The scan has just looked at every file, so wait before re-checking.
+		nextAutoRefresh: time.Now().Add(dupview.MinAutoRefreshInterval),
 	}
 	a.refreshLayout()
 	a.rebuildVisibleNodes()
@@ -206,6 +212,7 @@ func (a *app) update() {
 		a.adjustScroll()
 	}
 	a.noteFocus(rl.IsWindowFocused())
+	a.autoRefresh(time.Now())
 	a.pollRefresh()
 
 	if a.mode == modeConfirm {

@@ -8,6 +8,7 @@ require (
 	github.com/cloudfoundry/gosigar v1.3.116
 	github.com/gen2brain/raylib-go/raylib v0.55.1
 	github.com/mattn/go-runewidth v0.0.20
+	github.com/muesli/cancelreader v0.2.2
 	github.com/pterm/pterm v0.12.82
 	github.com/sirupsen/logrus v1.9.4
 	golang.org/x/sync v0.20.0
@@ -37,7 +38,6 @@ require (
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mattn/go-localereader v0.0.1 // indirect
 	github.com/muesli/ansi v0.0.0-20230316100256-276c6243b2f6 // indirect
-	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/muesli/termenv v0.16.0 // indirect
 	github.com/onsi/ginkgo/v2 v2.27.3 // indirect
 	github.com/onsi/gomega v1.38.3 // indirect

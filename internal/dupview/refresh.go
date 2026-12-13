@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
 )
@@ -23,12 +24,16 @@ type RefreshCheck struct {
 	Checked int
 	// Manual is set when the user asked for the check.
 	Manual bool
+	// Took is how long the check ran, which spaces out automatic re-checks.
+	Took time.Duration
 }
 
 // CheckFiles looks for the paths that no longer exist. It touches only the
 // disk and the slice it is given, so it can run in the background.
 func CheckFiles(paths []string, manual bool) RefreshCheck {
-	return RefreshCheck{Missing: findMissing(paths), Checked: len(paths), Manual: manual}
+	start := time.Now()
+	missing := findMissing(paths)
+	return RefreshCheck{Missing: missing, Checked: len(paths), Manual: manual, Took: time.Since(start)}
 }
 
 // Refresh applies a finished check to groups and returns the new list with a
