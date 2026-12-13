@@ -100,41 +100,30 @@ func TestRebuildVisibleNodesAndToggleMark(t *testing.T) {
 			},
 		},
 	}
+	a := newTestApp(groups, 90)
 
-	a := &app{
-		results: &dupview.Model{Groups: groups},
-		layout: layout{
-			rowHeight: 20,
-			list:      rl.NewRectangle(0, 0, 120, 90),
-		},
-		lastClickIdx: -1,
-		lastGroupIdx: -1,
-	}
-
-	a.rebuildVisibleNodes()
-
-	if got, want := len(a.visible), 4; got != want {
+	if got, want := len(a.list.Rows), 4; got != want {
 		t.Fatalf("unexpected visible node count: got %d want %d", got, want)
 	}
-	if a.visible[0].typ != nodeGroup || a.visible[1].typ != nodeFile || a.visible[3].typ != nodeGroup {
-		t.Fatalf("unexpected node order: %#v", a.visible)
+	if !a.list.Rows[0].IsGroup() || a.list.Rows[1].IsGroup() || !a.list.Rows[3].IsGroup() {
+		t.Fatalf("unexpected node order: %#v", a.list.Rows)
 	}
 
-	a.cursor = 1
-	a.toggleCurrentFileMark()
+	a.list.MoveTo(1)
+	a.list.ToggleMark()
 	if !groups[0].Files[0].Marked {
 		t.Fatalf("expected first file to be marked")
 	}
 
-	a.cursor = 2
+	a.list.MoveTo(2)
 	groups[0].Files[1].Status = dupview.FileStatusDeleted
-	a.toggleCurrentFileMark()
+	a.list.ToggleMark()
 	if groups[0].Files[1].Marked {
 		t.Fatalf("expected deleted file to remain unmarked")
 	}
 }
 
-func TestToggleCurrentFileMarkSkipsFuzzyGroup(t *testing.T) {
+func TestSimilarFilesAreMarkedOneAtATime(t *testing.T) {
 	groups := []*dupview.Group{
 		{
 			MatchInfo: dmap.MatchInfo{Type: dmap.MatchFuzzy, Key: "near-content"},
@@ -142,18 +131,13 @@ func TestToggleCurrentFileMarkSkipsFuzzyGroup(t *testing.T) {
 			Files:     []*dupview.FileEntry{{Path: "/tmp/fuzzy.bin"}},
 		},
 	}
+	a := newMarkTestApp(groups)
+	a.list.MoveTo(1)
 
-	a := &app{
-		results:      &dupview.Model{Groups: groups},
-		visible:      []nodeRef{{typ: nodeGroup, group: 0}, {typ: nodeFile, group: 0, file: 0}},
-		cursor:       1,
-		lastClickIdx: -1,
-		lastGroupIdx: -1,
-	}
+	a.list.ToggleMark()
 
-	a.toggleCurrentFileMark()
-	if groups[0].Files[0].Marked {
-		t.Fatalf("expected fuzzy file to remain unmarked")
+	if !groups[0].Files[0].Marked {
+		t.Fatalf("expected the similar file to be marked")
 	}
 }
 
@@ -174,16 +158,7 @@ func TestHandleButtonExpandsAndCollapsesAllGroups(t *testing.T) {
 		},
 	}
 
-	a := &app{
-		results: &dupview.Model{Groups: groups},
-		layout: layout{
-			rowHeight: 20,
-			list:      rl.NewRectangle(0, 0, 120, 120),
-		},
-		lastClickIdx: -1,
-		lastGroupIdx: -1,
-	}
-	a.rebuildVisibleNodes()
+	a := newTestApp(groups, 120)
 
 	if !a.hasExpandedGroups() {
 		t.Fatalf("expected expanded groups before collapsing")
@@ -196,7 +171,7 @@ func TestHandleButtonExpandsAndCollapsesAllGroups(t *testing.T) {
 	if a.hasExpandedGroups() {
 		t.Fatalf("expected all groups to collapse")
 	}
-	if got, want := len(a.visible), 2; got != want {
+	if got, want := len(a.list.Rows), 2; got != want {
 		t.Fatalf("expected only group rows after collapse, got %d want %d", got, want)
 	}
 
@@ -204,19 +179,15 @@ func TestHandleButtonExpandsAndCollapsesAllGroups(t *testing.T) {
 	if a.hasCollapsedGroups() {
 		t.Fatalf("expected all groups to expand")
 	}
-	if got, want := len(a.visible), 5; got != want {
+	if got, want := len(a.list.Rows), 5; got != want {
 		t.Fatalf("expected group and file rows after expand, got %d want %d", got, want)
 	}
 }
 
 func TestStartConfirmationUsesSafePromptByDefault(t *testing.T) {
-	a := &app{
-		results: &dupview.Model{
-			Groups: []*dupview.Group{
-				{Files: []*dupview.FileEntry{{Path: "/tmp/marked", Marked: true}}},
-			},
-		},
-	}
+	a := newMarkTestApp([]*dupview.Group{
+		{Files: []*dupview.FileEntry{{Path: "/tmp/marked", Marked: true}}},
+	})
 
 	a.startConfirmation(dupview.ActionDelete)
 
@@ -238,14 +209,10 @@ func TestStartConfirmationSkipsPromptWhenConfigured(t *testing.T) {
 		}
 	}
 
-	a := &app{
-		results: &dupview.Model{
-			Groups: []*dupview.Group{
-				{Files: []*dupview.FileEntry{{Path: keeper}, {Path: path, Marked: true}}},
-			},
-		},
-		applyOptions: dupview.ApplyOptions{SkipConfirm: true},
-	}
+	a := newMarkTestApp([]*dupview.Group{
+		{Files: []*dupview.FileEntry{{Path: keeper}, {Path: path, Marked: true}}},
+	})
+	a.applyOptions = dupview.ApplyOptions{SkipConfirm: true}
 
 	a.startConfirmation(dupview.ActionDelete)
 
@@ -255,8 +222,8 @@ func TestStartConfirmationSkipsPromptWhenConfigured(t *testing.T) {
 	if a.confirmCode != "" {
 		t.Fatalf("did not expect confirmation code")
 	}
-	if !strings.Contains(a.results.Result, "Deleted 1 file") {
-		t.Fatalf("expected delete result, got %q", a.results.Result)
+	if !strings.Contains(a.list.Result, "Deleted 1 file") {
+		t.Fatalf("expected delete result, got %q", a.list.Result)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("expected marked file to be deleted, stat err: %v", err)
@@ -264,69 +231,32 @@ func TestStartConfirmationSkipsPromptWhenConfigured(t *testing.T) {
 }
 
 func TestAdjustScrollKeepsCursorVisible(t *testing.T) {
-	groups := []*dupview.Group{
-		{Expanded: true, Files: []*dupview.FileEntry{{Path: "/tmp/a"}}},
-	}
+	// insetRect(list, 1).Height => 58, so visibleRows() == 2
+	a := newTestApp(foldedGroups(5), 60)
 
-	a := &app{
-		results: &dupview.Model{Groups: groups},
-		layout: layout{
-			rowHeight: 20,
-			// insetRect(list, 1).Height => 58, so visibleRows() == 2
-			list: rl.NewRectangle(0, 0, 120, 60),
-		},
-		visible: []nodeRef{
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-		},
-		lastClickIdx: -1,
-		lastGroupIdx: -1,
-	}
-
-	a.cursor = 4
-	a.scroll = 0
-	a.adjustScroll()
-	if got, want := a.scroll, 3; got != want {
+	a.list.MoveTo(4)
+	if got, want := a.list.Scroll, 3; got != want {
 		t.Fatalf("expected scroll to follow cursor, got %d want %d", got, want)
 	}
 
-	a.scroll = 99
-	a.adjustScroll()
-	if got, want := a.scroll, 3; got != want {
+	a.list.Scroll = 99
+	a.list.KeepCursorVisible()
+	if got, want := a.list.Scroll, 3; got != want {
 		t.Fatalf("expected scroll clamped to max, got %d want %d", got, want)
 	}
 }
 
 func TestApplyWheelScrollMovesCursorWithViewport(t *testing.T) {
-	a := &app{
-		layout: layout{
-			rowHeight: 20,
-			// insetRect(list, 1).Height => 58, so visibleRows() == 2
-			list: rl.NewRectangle(0, 0, 120, 60),
-		},
-		visible: []nodeRef{
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-		},
-		cursor: 1,
-		scroll: 0,
-	}
+	// insetRect(list, 1).Height => 58, so visibleRows() == 2
+	a := newTestApp(foldedGroups(8), 60)
+	a.list.MoveTo(1)
 
 	a.applyWheelScroll(-1)
 
-	if got, want := a.scroll, 3; got != want {
+	if got, want := a.list.Scroll, 3; got != want {
 		t.Fatalf("expected viewport to scroll, got %d want %d", got, want)
 	}
-	if got, want := a.cursor, 4; got != want {
+	if got, want := a.list.Cursor, 4; got != want {
 		t.Fatalf("expected cursor to move with viewport, got %d want %d", got, want)
 	}
 	if got := a.wheelRemainder; got != 0 {
@@ -335,32 +265,17 @@ func TestApplyWheelScrollMovesCursorWithViewport(t *testing.T) {
 }
 
 func TestApplyWheelScrollKeepsCursorStableAtClamp(t *testing.T) {
-	a := &app{
-		layout: layout{
-			rowHeight: 20,
-			// insetRect(list, 1).Height => 58, so visibleRows() == 2
-			list: rl.NewRectangle(0, 0, 120, 60),
-		},
-		visible: []nodeRef{
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-			{typ: nodeGroup, group: 0},
-		},
-		cursor: 6,
-		scroll: 6,
-	}
+	// insetRect(list, 1).Height => 58, so visibleRows() == 2
+	a := newTestApp(foldedGroups(8), 60)
+	a.list.MoveTo(7)
+	a.list.MoveTo(6)
 
 	a.applyWheelScroll(-1)
 
-	if got, want := a.scroll, 6; got != want {
+	if got, want := a.list.Scroll, 6; got != want {
 		t.Fatalf("expected viewport to stay clamped at bottom, got %d want %d", got, want)
 	}
-	if got, want := a.cursor, 6; got != want {
+	if got, want := a.list.Cursor, 6; got != want {
 		t.Fatalf("expected cursor to stay put when viewport cannot move, got %d want %d", got, want)
 	}
 }
@@ -376,15 +291,28 @@ func TestFileStatusLabelSkipped(t *testing.T) {
 	}
 }
 
-func newMarkTestApp(groups []*dupview.Group) *app {
+// newTestApp builds an app around groups without opening a window. The list
+// panel is listHeight pixels tall, with rows 20 pixels high.
+func newTestApp(groups []*dupview.Group, listHeight float32) *app {
 	a := &app{
-		results:      &dupview.Model{Groups: groups},
-		layout:       layout{rowHeight: 20, list: rl.NewRectangle(0, 0, 120, 400)},
+		layout:       layout{rowHeight: 20, list: rl.NewRectangle(0, 0, 120, listHeight)},
 		lastClickIdx: -1,
-		lastGroupIdx: -1,
 	}
-	a.rebuildVisibleNodes()
+	a.list = dupview.NewList(&dupview.Model{Groups: groups}, a.visibleRows)
 	return a
+}
+
+func newMarkTestApp(groups []*dupview.Group) *app {
+	return newTestApp(groups, 400)
+}
+
+// foldedGroups returns n folded groups of two files, one row each.
+func foldedGroups(n int) []*dupview.Group {
+	groups := make([]*dupview.Group, n)
+	for i := range groups {
+		groups[i] = &dupview.Group{Files: []*dupview.FileEntry{{Path: "/a"}, {Path: "/b"}}}
+	}
+	return groups
 }
 
 func TestToggleMarkAtCursorOnGroupRow(t *testing.T) {
@@ -393,36 +321,36 @@ func TestToggleMarkAtCursorOnGroupRow(t *testing.T) {
 		{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2", Marked: true}}},
 	}
 	a := newMarkTestApp(groups)
-	a.results.Result = "old result"
+	a.list.Result = "old result"
 
-	a.toggleMarkAtCursor()
+	a.list.ToggleMarkAndAdvance()
 
 	if groups[0].Files[0].Marked || !groups[0].Files[1].Marked {
 		t.Fatalf("expected all but the first copy to be marked")
 	}
-	if a.cursor != 3 {
-		t.Fatalf("cursor = %d, want next group row 3", a.cursor)
+	if a.list.Cursor != 3 {
+		t.Fatalf("cursor = %d, want next group row 3", a.list.Cursor)
 	}
-	if a.results.Result != "" {
+	if a.list.Result != "" {
 		t.Fatalf("expected the old result to be cleared")
 	}
 
-	a.toggleMarkAtCursor()
+	a.list.ToggleMarkAndAdvance()
 
 	if dupview.GroupHasMarks(groups[1]) {
 		t.Fatalf("expected the second group to keep every copy")
 	}
-	if a.cursor != 3 {
-		t.Fatalf("cursor = %d, want it to stay on the last group row", a.cursor)
+	if a.list.Cursor != 3 {
+		t.Fatalf("cursor = %d, want it to stay on the last group row", a.list.Cursor)
 	}
 }
 
 func TestToggleMarkAtCursorOnFileRow(t *testing.T) {
 	groups := []*dupview.Group{{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}}
 	a := newMarkTestApp(groups)
-	a.cursor = 1
+	a.list.Cursor = 1
 
-	a.toggleMarkAtCursor()
+	a.list.ToggleMarkAndAdvance()
 
 	if !groups[0].Files[0].Marked {
 		t.Fatalf("expected the file under the cursor to be marked")
@@ -453,21 +381,21 @@ func TestMarkButtonKeepsOneCopyPerGroup(t *testing.T) {
 func TestMarkColumnHit(t *testing.T) {
 	tests := []struct {
 		name    string
-		typ     nodeType
+		isGroup bool
 		offsetX float32
 		want    bool
 	}{
-		{name: "group box", typ: nodeGroup, offsetX: 40, want: true},
-		{name: "group chevron", typ: nodeGroup, offsetX: 18, want: false},
-		{name: "group title", typ: nodeGroup, offsetX: 90, want: false},
-		{name: "file box", typ: nodeFile, offsetX: 40, want: true},
-		{name: "file path", typ: nodeFile, offsetX: 90, want: false},
+		{name: "group box", isGroup: true, offsetX: 40, want: true},
+		{name: "group chevron", isGroup: true, offsetX: 18, want: false},
+		{name: "group title", isGroup: true, offsetX: 90, want: false},
+		{name: "file box", isGroup: false, offsetX: 40, want: true},
+		{name: "file path", isGroup: false, offsetX: 90, want: false},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := markColumnHit(tc.typ, tc.offsetX); got != tc.want {
-				t.Fatalf("markColumnHit(%v, %v) = %v, want %v", tc.typ, tc.offsetX, got, tc.want)
+			if got := markColumnHit(tc.isGroup, tc.offsetX); got != tc.want {
+				t.Fatalf("markColumnHit(%v, %v) = %v, want %v", tc.isGroup, tc.offsetX, got, tc.want)
 			}
 		})
 	}
@@ -512,7 +440,7 @@ func finishRefresh(t *testing.T, a *app) {
 func TestRefreshDropsFilesThatNoLongerExist(t *testing.T) {
 	paths := writeTestFiles(t, "a1", "a2", "a3", "b1", "b2")
 	a := newMarkTestApp([]*dupview.Group{testGroup(1, paths[0], paths[1], paths[2]), testGroup(2, paths[3], paths[4])})
-	a.results.MinDuplicates = 2
+	a.list.MinDuplicates = 2
 	for _, gone := range []string{paths[2], paths[4]} {
 		if err := os.Remove(gone); err != nil {
 			t.Fatalf("remove: %v", err)
@@ -522,11 +450,11 @@ func TestRefreshDropsFilesThatNoLongerExist(t *testing.T) {
 	a.startRefresh(true)
 	finishRefresh(t, a)
 
-	if len(a.results.Groups) != 1 || len(a.results.Groups[0].Files) != 2 {
-		t.Fatalf("expected one group with two files, got %d groups", len(a.results.Groups))
+	if len(a.list.Groups) != 1 || len(a.list.Groups[0].Files) != 2 {
+		t.Fatalf("expected one group with two files, got %d groups", len(a.list.Groups))
 	}
-	if want := "2 files no longer exist; removed 1 group."; a.results.Result != want {
-		t.Fatalf("result = %q, want %q", a.results.Result, want)
+	if want := "2 files no longer exist; removed 1 group."; a.list.Result != want {
+		t.Fatalf("result = %q, want %q", a.list.Result, want)
 	}
 	if a.refreshDone != nil {
 		t.Fatalf("expected the refresh to be finished")
@@ -536,7 +464,7 @@ func TestRefreshDropsFilesThatNoLongerExist(t *testing.T) {
 func TestRefreshKeepsTheCursorOnTheSameFile(t *testing.T) {
 	paths := writeTestFiles(t, "a1", "a2", "b1", "b2")
 	a := newMarkTestApp([]*dupview.Group{testGroup(1, paths[0], paths[1]), testGroup(2, paths[2], paths[3])})
-	a.cursor = 5 // b2
+	a.list.Cursor = 5 // b2
 	if err := os.Remove(paths[0]); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
@@ -544,9 +472,9 @@ func TestRefreshKeepsTheCursorOnTheSameFile(t *testing.T) {
 	a.startRefresh(true)
 	finishRefresh(t, a)
 
-	node := a.currentNode()
-	if node == nil || node.typ != nodeFile || a.results.Groups[node.group].Files[node.file].Path != paths[3] {
-		t.Fatalf("expected the cursor to stay on %s, cursor=%d", paths[3], a.cursor)
+	row, ok := a.list.Current()
+	if !ok || row.IsGroup() || a.list.Groups[row.Group].Files[row.File].Path != paths[3] {
+		t.Fatalf("expected the cursor to stay on %s, cursor=%d", paths[3], a.list.Cursor)
 	}
 }
 
@@ -610,7 +538,7 @@ func TestFocusRefreshKeepsTheListWhenEveryFileIsMissing(t *testing.T) {
 	a.noteFocus(true)
 	finishRefresh(t, a)
 
-	if len(a.results.Groups) != 1 || a.results.Result != dupview.UnreachableMessage {
-		t.Fatalf("expected the list kept with a note, got %d groups and %q", len(a.results.Groups), a.results.Result)
+	if len(a.list.Groups) != 1 || a.list.Result != dupview.UnreachableMessage {
+		t.Fatalf("expected the list kept with a note, got %d groups and %q", len(a.list.Groups), a.list.Result)
 	}
 }

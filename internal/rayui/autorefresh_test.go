@@ -25,7 +25,7 @@ func TestAutoRefreshWaitsUntilItIsDue(t *testing.T) {
 func TestAutoRefreshDropsFilesRemovedElsewhere(t *testing.T) {
 	paths := writeTestFiles(t, "a1", "a2", "a3")
 	a := newMarkTestApp([]*dupview.Group{testGroup(1, paths...)})
-	a.results.MinDuplicates = 2
+	a.list.MinDuplicates = 2
 	if err := os.Remove(paths[2]); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
@@ -34,8 +34,8 @@ func TestAutoRefreshDropsFilesRemovedElsewhere(t *testing.T) {
 	a.autoRefresh(now)
 	finishRefresh(t, a)
 
-	if len(a.results.Groups) != 1 || len(a.results.Groups[0].Files) != 2 {
-		t.Fatalf("expected one group with two files left, got %+v", a.results.Groups)
+	if len(a.list.Groups) != 1 || len(a.list.Groups[0].Files) != 2 {
+		t.Fatalf("expected one group with two files left, got %+v", a.list.Groups)
 	}
 	if want := now.Add(dupview.MinAutoRefreshInterval); !a.nextAutoRefresh.Equal(want) {
 		t.Fatalf("next automatic refresh at %v, want %v", a.nextAutoRefresh, want)

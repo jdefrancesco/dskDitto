@@ -48,18 +48,18 @@ func (m *model) startRefresh(manual bool) tea.Cmd {
 		return nil
 	}
 	m.refreshing = true
-	paths := dupview.PendingPaths(m.groups)
+	paths := dupview.PendingPaths(m.list.Groups)
 	return func() tea.Msg {
 		return refreshDoneMsg{check: dupview.CheckFiles(paths, manual)}
 	}
 }
 
 // returnToTree closes the help or confirmation and brings the list up to
-// date: the scroll position, which is not kept while another view is shown,
-// and any refresh that waited for the list.
+// date: the scroll position, in case the window was resized meanwhile, and
+// any refresh that waited for the list.
 func (m *model) returnToTree() tea.Cmd {
 	m.mode = modeTree
-	m.adjustScroll()
+	m.list.KeepCursorVisible()
 	if !m.refreshPending {
 		return nil
 	}
@@ -72,45 +72,5 @@ func (m *model) returnToTree() tea.Cmd {
 func (m *model) applyRefresh(msg refreshDoneMsg) {
 	m.refreshing = false
 	m.lastCheckTook = msg.check.Took
-	result, message := dupview.Refresh(m.groups, msg.check, m.minDuplicates)
-	if message != "" {
-		m.deleteResult = message
-	}
-	if result.MissingFiles == 0 {
-		return
-	}
-
-	cursorAnchor := dupview.AnchorRow(m.groups, m.rowAt(m.cursor))
-	infoAnchor := dupview.AnchorRow(m.groups, dupview.Row{Group: m.lastGroupIdx, File: -1})
-	m.groups = result.Groups
-	m.rebuildVisibleNodes()
-	m.lastGroupIdx = infoAnchor.GroupIn(m.groups)
-	if row := cursorAnchor.RowIn(m.groups, m.rows()); row >= 0 {
-		m.cursor = row
-	}
-	m.adjustScroll()
-}
-
-// rowAt describes visible row i for dupview, or no row when i is out of range.
-func (m *model) rowAt(i int) dupview.Row {
-	if i < 0 || i >= len(m.visible) {
-		return dupview.Row{Group: -1, File: -1}
-	}
-	return toRow(m.visible[i])
-}
-
-// rows describes every visible row for dupview.
-func (m *model) rows() []dupview.Row {
-	rows := make([]dupview.Row, len(m.visible))
-	for i, ref := range m.visible {
-		rows[i] = toRow(ref)
-	}
-	return rows
-}
-
-func toRow(ref nodeRef) dupview.Row {
-	if ref.typ == nodeGroup {
-		return dupview.Row{Group: ref.group, File: -1}
-	}
-	return dupview.Row{Group: ref.group, File: ref.file}
+	m.list.ApplyRefresh(msg.check)
 }

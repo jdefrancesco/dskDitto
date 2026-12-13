@@ -1,10 +1,10 @@
 package dupview
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
@@ -103,8 +103,8 @@ func TestApplyMarkedDeleteBackupEntriesOnlyChangedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyMarked: %v", err)
 	}
-	if result != "Deleted 1 file(s)." {
-		t.Fatalf("unexpected result: %q", result)
+	if result.Summary() != "Deleted 1 file(s)." {
+		t.Fatalf("unexpected result: %q", result.Summary())
 	}
 
 	entries, err := manifest.Read(manifestPath)
@@ -143,8 +143,8 @@ func TestApplyMarkedLinkBackupUsesCurrentUnmarkedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyMarked: %v", err)
 	}
-	if result != "Converted 2 file(s) to symlinks." {
-		t.Fatalf("unexpected result: %q", result)
+	if result.Summary() != "Converted 2 file(s) to symlinks." {
+		t.Fatalf("unexpected result: %q", result.Summary())
 	}
 
 	entries, err := manifest.Read(manifestPath)
@@ -203,11 +203,11 @@ func TestApplyMarkedReflinkBackupUsesCurrentUnmarkedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyMarked: %v", err)
 	}
-	if strings.Contains(result, "reflink not supported") {
-		t.Skipf("reflink not supported on this filesystem/platform: %s", result)
+	if errors.Is(result.Err(), dfs.ErrReflinkUnsupported) {
+		t.Skipf("reflink not supported on this filesystem/platform: %v", result.Err())
 	}
-	if result != "Converted 2 file(s) to reflinks." {
-		t.Fatalf("unexpected result: %q", result)
+	if result.Summary() != "Converted 2 file(s) to reflinks." {
+		t.Fatalf("unexpected result: %q", result.Summary())
 	}
 
 	entries, err := manifest.Read(manifestPath)
@@ -260,8 +260,8 @@ func TestApplyMarkedDeleteBackupUsesSurvivingUnmarkedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyMarked: %v", err)
 	}
-	if result != "Deleted 2 file(s)." {
-		t.Fatalf("unexpected result: %q", result)
+	if result.Summary() != "Deleted 2 file(s)." {
+		t.Fatalf("unexpected result: %q", result.Summary())
 	}
 
 	entries, err := manifest.Read(manifestPath)
@@ -299,10 +299,108 @@ func TestApplyMarkedBackupWriteFailureAbortsBeforeMutation(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected manifest write failure")
 	}
-	if result != "" {
-		t.Fatalf("unexpected result on failure: %q", result)
+	if result.Done != 0 || len(result.Errors) != 0 {
+		t.Fatalf("nothing should run after a backup failure: %+v", result)
 	}
 	if _, statErr := os.Stat(paths[1]); statErr != nil {
 		t.Fatalf("marked file should remain after backup write failure: %v", statErr)
+	}
+}
+
+func TestApplyMarkedReportsEachFailure(t *testing.T) {
+	initDupviewTestLogger()
+
+	dir := t.TempDir()
+	group, paths := newTestGroup(t, dir, "same-content", []testFileSpec{
+		{name: "a.bin"}, {name: "b.bin", marked: true}, {name: "c.bin", marked: true},
+	})
+	// b.bin vanished after the scan, so deleting it fails.
+	if err := os.Remove(paths[1]); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	result, err := ApplyMarked([]*Group{group}, ActionDelete, ApplyOptions{})
+
+	if err != nil {
+		t.Fatalf("ApplyMarked: %v", err)
+	}
+	if result.Done != 1 || len(result.Errors) != 1 {
+		t.Fatalf("result = %+v, want one deletion and one failure", result)
+	}
+	if !errors.Is(result.Err(), os.ErrNotExist) {
+		t.Fatalf("Err() = %v, want the not-exist failure", result.Err())
+	}
+	if got := result.Summary(); got != "Deleted 1 file(s); 1 error(s) occurred." {
+		t.Fatalf("Summary() = %q", got)
+	}
+	failed := group.Files[1]
+	if failed.Status != FileStatusError || failed.Marked || failed.Message == "" {
+		t.Fatalf("failed entry = %+v, want an unmarked error with a message", failed)
+	}
+}
+
+func TestApplyMarkedRecordsBackupCount(t *testing.T) {
+	initDupviewTestLogger()
+
+	dir := t.TempDir()
+	group, _ := newTestGroup(t, dir, "same-content", []testFileSpec{
+		{name: "a.bin"}, {name: "b.bin", marked: true}, {name: "c.bin", marked: true},
+	})
+
+	result, err := ApplyMarked([]*Group{group}, ActionDelete, ApplyOptions{
+		BackupPath:    filepath.Join(dir, "restore.jsonl"),
+		HashAlgorithm: dfs.HashSHA256,
+	})
+
+	if err != nil {
+		t.Fatalf("ApplyMarked: %v", err)
+	}
+	if result.BackedUp != 2 {
+		t.Fatalf("BackedUp = %d, want 2", result.BackedUp)
+	}
+}
+
+func TestApplyMarkedRejectsAnUnknownAction(t *testing.T) {
+	initDupviewTestLogger()
+
+	dir := t.TempDir()
+	group, paths := newTestGroup(t, dir, "same-content", []testFileSpec{
+		{name: "a.bin"}, {name: "b.bin", marked: true},
+	})
+
+	_, err := ApplyMarked([]*Group{group}, Action(99), ApplyOptions{})
+
+	if err == nil {
+		t.Fatalf("ApplyMarked should reject an unknown action")
+	}
+	assertUntouched(t, paths...)
+}
+
+func TestApplyMarkedNeverRecreatesAVanishedFile(t *testing.T) {
+	initDupviewTestLogger()
+
+	for name, action := range map[string]Action{"link": ActionLink, "reflink": ActionReflink} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			group, paths := newTestGroup(t, dir, "same-content", []testFileSpec{
+				{name: "a.bin"}, {name: "b.bin", marked: true},
+			})
+			// b.bin was deleted elsewhere after the scan.
+			if err := os.Remove(paths[1]); err != nil {
+				t.Fatalf("remove: %v", err)
+			}
+
+			result, err := ApplyMarked([]*Group{group}, action, ApplyOptions{})
+
+			if err != nil {
+				t.Fatalf("ApplyMarked: %v", err)
+			}
+			if result.Done != 0 || len(result.Errors) != 1 {
+				t.Fatalf("result = %+v, want one failure", result)
+			}
+			if _, statErr := os.Lstat(paths[1]); !os.IsNotExist(statErr) {
+				t.Fatalf("b.bin should stay gone (lstat err %v)", statErr)
+			}
+		})
 	}
 }

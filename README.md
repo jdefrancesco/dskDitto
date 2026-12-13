@@ -388,7 +388,7 @@ Files you delete or move in another window are picked up too: dskDitto re-checks
 
 GUI built with [Raylib](https://github.com/raysan5/raylib)
 
-The GUI follows the same rules as the TUI: `Space` / `M` or the box on a group row switches a whole group, `A` or **Keep one** marks all but one copy per group, and `r` or **Refresh** re-checks the files (`Shift+R` is still reflink). It also re-checks every few seconds, and when its window regains focus.
+The GUI follows the same rules as the TUI: `Space` / `M` or the box on a group row switches a whole group, `A` or **Keep one** marks all but one copy per group, `1` / `2` / `3` / `S` or the sort button order the groups by size, by number of copies or by path, and `r` or **Refresh** re-checks the files (`Shift+R` is still reflink). It also re-checks every few seconds, and when its window regains focus.
 
 ## Benchmarks
 

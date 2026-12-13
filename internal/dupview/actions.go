@@ -2,7 +2,6 @@ package dupview
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
@@ -16,82 +15,130 @@ type ApplyOptions struct {
 	SkipConfirm   bool
 }
 
+// actionSpec describes one action: what it does to a file and the words used
+// to report it.
+type actionSpec struct {
+	apply   func(path, target string) error
+	status  FileStatus
+	message func(path, target string) string
+	past    string // "Deleted": how a summary says it happened
+	verb    string // "delete": how a summary says it failed
+	outcome string // " to symlinks": what files became, if anything
+}
+
+var actionSpecs = map[Action]actionSpec{
+	ActionDelete: {
+		apply:   func(path, _ string) error { return dfs.RemoveFile(path) },
+		status:  FileStatusDeleted,
+		message: func(path, _ string) string { return fmt.Sprintf("deleted (%s)", filepath.Base(path)) },
+		past:    "Deleted",
+		verb:    "delete",
+	},
+	ActionLink: {
+		apply:   dfs.LinkReplace,
+		status:  FileStatusLinked,
+		message: func(_, target string) string { return "linked -> " + filepath.Base(target) },
+		past:    "Converted",
+		verb:    "convert",
+		outcome: " to symlinks",
+	},
+	ActionReflink: {
+		apply:   dfs.ReflinkReplace,
+		status:  FileStatusReflinked,
+		message: func(_, target string) string { return "reflinked -> " + filepath.Base(target) },
+		past:    "Converted",
+		verb:    "convert",
+		outcome: " to reflinks",
+	},
+}
+
+// plannedMutation is one group's share of an action: the marked files to act
+// on and the copy that stays behind.
 type plannedMutation struct {
-	action     Action
+	hash       string
 	targetPath string
 	affected   []*FileEntry
 }
 
 // ApplyMarked deletes, symlinks or reflinks the marked files. Groups that would
 // be left without a copy on disk are skipped first (see protectLastCopies).
-func ApplyMarked(groups []*Group, action Action, opts ApplyOptions) (string, error) {
+// With a backup path, restore entries for the files about to change are
+// written before any of them is touched, so a file that then fails to change
+// keeps an entry too; restoring it finds the file intact and moves on.
+// Failures on single files land in the Result; the error is for problems
+// that stopped the whole run.
+func ApplyMarked(groups []*Group, action Action, opts ApplyOptions) (Result, error) {
+	spec, ok := actionSpecs[action]
+	if !ok {
+		return Result{}, fmt.Errorf("unknown action %d", action)
+	}
 	if opts.BackupPath != "" && opts.HashAlgorithm == "" {
-		return "", fmt.Errorf("backup manifest requires a hash algorithm")
+		return Result{}, fmt.Errorf("backup manifest requires a hash algorithm")
 	}
 
 	skipped := protectLastCopies(groups)
-	if opts.BackupPath == "" {
-		return withSkipNote(applyWithoutBackup(groups, action), skipped), nil
-	}
-
-	plan, entries, err := buildMutationPlan(groups, action, opts.HashAlgorithm)
+	plan, err := buildMutationPlan(groups)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
-	if len(entries) > 0 {
-		if err := manifest.AppendUnique(opts.BackupPath, entries); err != nil {
-			return "", fmt.Errorf("write restore manifest %s: %w", opts.BackupPath, err)
-		}
+	backedUp, err := backUp(plan, opts)
+	if err != nil {
+		return Result{}, err
 	}
-
-	return withSkipNote(executeMutationPlan(plan), skipped), nil
+	done, errs := executePlan(plan, spec)
+	return Result{Action: action, Done: done, Errors: errs, Skipped: skipped, BackedUp: backedUp}, nil
 }
 
-func applyWithoutBackup(groups []*Group, action Action) string {
-	switch action {
-	case ActionLink:
-		return LinkMarked(groups)
-	case ActionReflink:
-		return ReflinkMarked(groups)
-	default:
-		return DeleteMarked(groups)
-	}
-}
-
-func buildMutationPlan(groups []*Group, action Action, algo dfs.HashAlgorithm) ([]plannedMutation, []manifest.Entry, error) {
+func buildMutationPlan(groups []*Group) ([]plannedMutation, error) {
 	plan := make([]plannedMutation, 0, len(groups))
-	entries := make([]manifest.Entry, 0)
-	var groupID uint64 = 1
-
 	for _, group := range groups {
 		marked := markedActionEntries(group)
 		if len(marked) == 0 {
 			continue
 		}
-
 		target := survivorOnDisk(group)
 		if target == nil {
-			return nil, nil, fmt.Errorf("group %q has no surviving canonical file for backup", group.Title)
+			return nil, fmt.Errorf("group %q has no copy left to keep", group.Title)
 		}
-
-		hash := fmt.Sprintf("%x", group.Hash)
 		plan = append(plan, plannedMutation{
-			action:     action,
+			hash:       fmt.Sprintf("%x", group.Hash),
 			targetPath: target.Path,
 			affected:   marked,
 		})
+	}
+	return plan, nil
+}
 
-		for _, entry := range marked {
-			manifestEntry, err := manifest.NewEntry(groupID, algo, hash, target.Path, entry.Path)
+// backUp records how to restore every file in plan, when a backup path is
+// set, and returns how many entries it wrote.
+func backUp(plan []plannedMutation, opts ApplyOptions) (int, error) {
+	if opts.BackupPath == "" {
+		return 0, nil
+	}
+	entries, err := restoreEntries(plan, opts.HashAlgorithm)
+	if err != nil {
+		return 0, err
+	}
+	if err := manifest.AppendUnique(opts.BackupPath, entries); err != nil {
+		return 0, fmt.Errorf("write restore manifest %s: %w", opts.BackupPath, err)
+	}
+	return len(entries), nil
+}
+
+func restoreEntries(plan []plannedMutation, algo dfs.HashAlgorithm) ([]manifest.Entry, error) {
+	entries := make([]manifest.Entry, 0)
+	var groupID uint64
+	for _, step := range plan {
+		groupID++
+		for _, entry := range step.affected {
+			manifestEntry, err := manifest.NewEntry(groupID, algo, step.hash, step.targetPath, entry.Path)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			entries = append(entries, manifestEntry)
 		}
-		groupID++
 	}
-
-	return plan, entries, nil
+	return entries, nil
 }
 
 func markedActionEntries(group *Group) []*FileEntry {
@@ -109,134 +156,38 @@ func markedActionEntries(group *Group) []*FileEntry {
 	return entries
 }
 
-func executeMutationPlan(plan []plannedMutation) string {
-	if len(plan) == 0 {
-		return ""
-	}
-
-	switch plan[0].action {
-	case ActionLink:
-		return executeLinkPlan(plan)
-	case ActionReflink:
-		return executeReflinkPlan(plan)
-	default:
-		return executeDeletePlan(plan)
-	}
-}
-
-func executeDeletePlan(plan []plannedMutation) string {
-	var deleted, failures int
+// executePlan applies spec to every planned file and returns how many
+// succeeded and the error for each one that did not.
+func executePlan(plan []plannedMutation, spec actionSpec) (int, []error) {
+	done := 0
+	var errs []error
 	for _, step := range plan {
 		for _, entry := range step.affected {
-			if err := os.Remove(entry.Path); err != nil {
-				entry.Status = FileStatusError
-				entry.Message = err.Error()
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Errorf("Failed to delete file %s: %v", entry.Path, err)
-				}
-				failures++
-			} else {
-				entry.Status = FileStatusDeleted
-				entry.Message = fmt.Sprintf("deleted (%s)", filepath.Base(entry.Path))
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Infof("Successfully deleted file: %s", entry.Path)
-				}
-				deleted++
+			if err := applyToEntry(entry, step.targetPath, spec); err != nil {
+				errs = append(errs, err)
+				continue
 			}
-			entry.Marked = false
+			done++
 		}
 	}
-
-	switch {
-	case deleted == 0 && failures == 0:
-		return "No files were deleted."
-	case failures == 0:
-		return fmt.Sprintf("Deleted %d file(s).", deleted)
-	case deleted == 0:
-		return fmt.Sprintf("Failed to delete %d file(s).", failures)
-	default:
-		return fmt.Sprintf("Deleted %d file(s); %d error(s) occurred.", deleted, failures)
-	}
+	return done, errs
 }
 
-func executeReflinkPlan(plan []plannedMutation) string {
-	var reflinked, failures int
-	for _, step := range plan {
-		for _, entry := range step.affected {
-			if err := dfs.ReflinkReplace(entry.Path, step.targetPath); err != nil {
-				entry.Status = FileStatusError
-				entry.Message = err.Error()
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Errorf("Failed to reflink %s -> %s: %v", entry.Path, step.targetPath, err)
-				}
-				failures++
-				entry.Marked = false
-				continue
-			}
-			entry.Status = FileStatusReflinked
-			entry.Message = fmt.Sprintf("reflinked -> %s", filepath.Base(step.targetPath))
-			if dsklog.Dlogger != nil {
-				dsklog.Dlogger.Infof("Converted duplicate to reflink: %s -> %s", entry.Path, step.targetPath)
-			}
-			reflinked++
-			entry.Marked = false
+// applyToEntry acts on one file and records the outcome on its entry.
+func applyToEntry(entry *FileEntry, target string, spec actionSpec) error {
+	entry.Marked = false
+	if err := spec.apply(entry.Path, target); err != nil {
+		entry.Status = FileStatusError
+		entry.Message = err.Error()
+		if dsklog.Dlogger != nil {
+			dsklog.Dlogger.Errorf("Failed to %s %s: %v", spec.verb, entry.Path, err)
 		}
+		return err
 	}
-
-	switch {
-	case reflinked == 0 && failures == 0:
-		return "No files were converted."
-	case failures == 0:
-		return fmt.Sprintf("Converted %d file(s) to reflinks.", reflinked)
-	case reflinked == 0:
-		return fmt.Sprintf("Failed to convert %d file(s) to reflinks.", failures)
-	default:
-		return fmt.Sprintf("Converted %d file(s); %d error(s) occurred.", reflinked, failures)
+	entry.Status = spec.status
+	entry.Message = spec.message(entry.Path, target)
+	if dsklog.Dlogger != nil {
+		dsklog.Dlogger.Infof("%s %s (%s)", spec.past, entry.Path, entry.Message)
 	}
-}
-
-func executeLinkPlan(plan []plannedMutation) string {
-	var linked, failures int
-	for _, step := range plan {
-		for _, entry := range step.affected {
-			if err := os.Remove(entry.Path); err != nil {
-				entry.Status = FileStatusError
-				entry.Message = err.Error()
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Errorf("Failed to remove file for relink %s: %v", entry.Path, err)
-				}
-				failures++
-				entry.Marked = false
-				continue
-			}
-			if err := os.Symlink(step.targetPath, entry.Path); err != nil {
-				entry.Status = FileStatusError
-				entry.Message = err.Error()
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Errorf("Failed to create symlink %s -> %s: %v", entry.Path, step.targetPath, err)
-				}
-				failures++
-				entry.Marked = false
-				continue
-			}
-			entry.Status = FileStatusLinked
-			entry.Message = fmt.Sprintf("linked -> %s", filepath.Base(step.targetPath))
-			if dsklog.Dlogger != nil {
-				dsklog.Dlogger.Infof("Converted duplicate to symlink: %s -> %s", entry.Path, step.targetPath)
-			}
-			linked++
-			entry.Marked = false
-		}
-	}
-
-	switch {
-	case linked == 0 && failures == 0:
-		return "No files were converted."
-	case failures == 0:
-		return fmt.Sprintf("Converted %d file(s) to symlinks.", linked)
-	case linked == 0:
-		return fmt.Sprintf("Failed to convert %d file(s) to symlinks.", failures)
-	default:
-		return fmt.Sprintf("Converted %d file(s); %d error(s) occurred.", linked, failures)
-	}
+	return nil
 }

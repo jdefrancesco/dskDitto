@@ -78,6 +78,24 @@ func ToggleGroup(group *Group) bool {
 	return GroupHasMarks(group)
 }
 
+// MarkAllButFirst marks every copy after the first keep in each group and
+// unmarks those first keep: the selection --remove, --link and --reflink act
+// on from the command line.
+func MarkAllButFirst(groups []*Group, keep uint) {
+	for _, group := range groups {
+		if group == nil {
+			continue
+		}
+		var position uint
+		for _, entry := range group.Files {
+			if entry != nil {
+				entry.Marked = position >= keep
+			}
+			position++
+		}
+	}
+}
+
 // isActedOn reports whether dskDitto already deleted, linked or reflinked
 // the file.
 func isActedOn(entry *FileEntry) bool {

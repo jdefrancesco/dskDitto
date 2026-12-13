@@ -3,7 +3,6 @@ package dfs
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 )
 
@@ -35,28 +34,19 @@ func Reflink(dst, src string) error {
 // path, then renames over path so a failed clone never leaves path missing.
 // Returns ErrReflinkUnsupported (wrapped) if cloning isn't possible here.
 func ReflinkReplace(path, target string) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".dskditto-reflink-*")
-	if err != nil {
-		return fmt.Errorf("create temp file in %s: %w", dir, err)
+	if path == "" || target == "" {
+		return errors.New("reflink path and target must not be empty")
 	}
-	tmpPath := tmp.Name()
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("close temp file %s: %w", tmpPath, err)
-	}
-	// Reflink requires the destination not to exist; the temp file only
-	// reserved a unique name for us.
-	if err := os.Remove(tmpPath); err != nil {
-		return fmt.Errorf("prepare temp file %s: %w", tmpPath, err)
-	}
-
-	if err := Reflink(tmpPath, target); err != nil {
+	if err := requireFile(path); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("rename %s -> %s: %w", tmpPath, path, err)
+	// Reflink requires the destination not to exist, so only reserve a name.
+	tmpPath, err := reserveTempName(filepath.Dir(path), ".dskditto-reflink-*")
+	if err != nil {
+		return err
 	}
-	return nil
+	if err := Reflink(tmpPath, target); err != nil {
+		return fmt.Errorf("reflink %s -> %s: %w", path, target, err)
+	}
+	return renameOver(tmpPath, path)
 }

@@ -10,15 +10,10 @@ package dmap
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"math"
-	"os"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
 	"github.com/jdefrancesco/dskDitto/internal/dsklog"
-
-	"github.com/pterm/pterm"
 )
 
 type Digest [32]byte
@@ -186,52 +181,6 @@ func (d *Dmap) AddDeferredFile(file string) {
 	d.deferredFiles = append(d.deferredFiles, file)
 }
 
-// PrintDmap will print entries currently stored in map in more text friendly way.
-func (d *Dmap) PrintDmap() {
-	for k, v := range d.filesMap {
-		if uint(len(v)) < d.minDuplicates {
-			continue
-		}
-		fmt.Printf("%s  \n", d.headerFor(k))
-		for i, f := range v {
-			fmt.Printf(" %d: %s \n", i+1, f)
-		}
-		fmt.Printf("\n\n")
-	}
-}
-
-// ShowResultsBullet will display duplicates held in our Dmap as
-// a bullet list..
-func (d *Dmap) ShowResultsBullet() error {
-	for hash, files := range d.filesMap {
-		if uint(len(files)) < d.minDuplicates {
-			continue
-		}
-		info := d.MatchInfo(hash)
-		pterm.Println(pterm.Green(matchLabel(info.Type)) + pterm.Cyan(info.Key))
-		items := make([]pterm.BulletListItem, 0, len(files))
-		for _, f := range files {
-			items = append(items, pterm.BulletListItem{Level: 0, Text: f})
-		}
-		if err := pterm.DefaultBulletList.WithItems(items).Render(); err != nil {
-			return fmt.Errorf("print duplicate group: %w", err)
-		}
-	}
-	return nil
-}
-
-// matchLabel names what a group's key is, for the bullet list.
-func matchLabel(matchType MatchType) string {
-	switch matchType {
-	case MatchName:
-		return "Name: "
-	case MatchFuzzy:
-		return "Similar: "
-	default:
-		return "Hash: "
-	}
-}
-
 func (d *Dmap) IsEmpty() bool {
 	return d.MapSize() == 0
 }
@@ -273,17 +222,6 @@ func (d *Dmap) MatchInfo(hash Digest) MatchInfo {
 		return info
 	}
 	return MatchInfo{Type: MatchContent, Key: fmt.Sprintf("%x", hash)}
-}
-
-func (d *Dmap) headerFor(hash Digest) string {
-	info := d.MatchInfo(hash)
-	if info.Type == MatchName {
-		return fmt.Sprintf("Name: %s", info.Key)
-	}
-	if info.Type == MatchFuzzy {
-		return fmt.Sprintf("Similar: %s", info.Key)
-	}
-	return fmt.Sprintf("Hash: %s", info.Key)
 }
 
 // MinDuplicates returns the current threshold for displaying duplicate groups.
@@ -354,189 +292,4 @@ func promotePathFirst(paths []string, target string) []string {
 		result = append(result, paths...)
 		return result
 	}
-}
-
-// RemoveDuplicates removes duplicates, leaving at most "keep" files per group. Returns removed file paths.
-func (d *Dmap) RemoveDuplicates(keep uint) ([]string, error) {
-	if keep == 0 {
-		return nil, errors.New("keep count must be greater than zero")
-	}
-
-	// Guard against integer overflow
-	if keep > uint(math.MaxInt) {
-		dsklog.Dlogger.Debug("keep value overflow")
-		return nil, fmt.Errorf("keep count of %d exceeds maximum %d", keep, math.MaxInt)
-	}
-	keepThreshold := int(keep)
-
-	var removed []string
-	var errs []error
-
-	for hash, files := range d.filesMap {
-		if uint(len(files)) <= keep {
-			continue
-		}
-
-		keepCount := keepThreshold
-		if keepCount > len(files) {
-			keepCount = len(files)
-		}
-
-		survivors := append([]string(nil), files[:keepCount]...)
-
-		for _, path := range files[keepCount:] {
-			if err := os.Remove(path); err != nil {
-				errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
-				survivors = append(survivors, path)
-				continue
-			}
-			dsklog.Dlogger.Infof("Removed duplicate file: %s", path)
-			removed = append(removed, path)
-			if d.fileCount > 0 {
-				d.fileCount--
-			}
-		}
-
-		if len(survivors) == 0 {
-			delete(d.filesMap, hash)
-			delete(d.matches, hash)
-			continue
-		}
-
-		d.filesMap[hash] = survivors
-	}
-
-	if len(errs) > 0 {
-		return removed, errors.Join(errs...)
-	}
-
-	return removed, nil
-}
-
-// LinkDuplicates converts duplicates to symbolic links, leaving at most "keep" real files per group.
-// It removes each extra duplicate and recreates it as a symlink pointing to one of the kept files.
-// It returns the paths that were successfully converted to symlinks.
-func (d *Dmap) LinkDuplicates(keep uint) ([]string, error) {
-	if keep == 0 {
-		return nil, errors.New("keep count must be greater than zero")
-	}
-
-	// Guard against integer overflow
-	if keep > uint(math.MaxInt) {
-		dsklog.Dlogger.Debug("keep value overflow")
-		return nil, fmt.Errorf("keep count of %d exceeds maximum %d", keep, math.MaxInt)
-	}
-	keepThreshold := int(keep)
-
-	var linked []string
-	var errs []error
-
-	for hash, files := range d.filesMap {
-		if uint(len(files)) <= keep {
-			continue
-		}
-
-		keepCount := keepThreshold
-		if keepCount > len(files) {
-			keepCount = len(files)
-		}
-
-		// Survivors remain as real files. We point all converted symlinks at the first survivor.
-		survivors := append([]string(nil), files[:keepCount]...)
-		target := survivors[0]
-
-		for _, path := range files[keepCount:] {
-			if err := os.Remove(path); err != nil {
-				errs = append(errs, fmt.Errorf("remove %s: %w", path, err))
-				survivors = append(survivors, path)
-				continue
-			}
-			if err := os.Symlink(target, path); err != nil {
-				errs = append(errs, fmt.Errorf("symlink %s -> %s: %w", path, target, err))
-				// Try to preserve logical membership if the symlink creation fails.
-				survivors = append(survivors, path)
-				continue
-			}
-			dsklog.Dlogger.Infof("Converted duplicate to symlink: %s -> %s", path, target)
-			linked = append(linked, path)
-		}
-
-		if len(survivors) == 0 {
-			delete(d.filesMap, hash)
-			delete(d.matches, hash)
-			continue
-		}
-
-		d.filesMap[hash] = survivors
-	}
-
-	if len(errs) > 0 {
-		return linked, errors.Join(errs...)
-	}
-
-	return linked, nil
-}
-
-// ReflinkDuplicates converts duplicates to copy-on-write reflink clones, leaving at most
-// "keep" real files per group. Each extra duplicate is atomically replaced by a clone of
-// one of the kept files, sharing disk blocks until either copy is modified. Unlike
-// LinkDuplicates, converted files remain independent regular files rather than symlinks.
-// Requires a reflink-capable filesystem (e.g. APFS, Btrfs, XFS with reflink=1); returns
-// dfs.ErrReflinkUnsupported per-file when the filesystem or platform can't clone.
-// It returns the paths that were successfully converted.
-func (d *Dmap) ReflinkDuplicates(keep uint) ([]string, error) {
-	if keep == 0 {
-		return nil, errors.New("keep count must be greater than zero")
-	}
-
-	// Guard against integer overflow
-	if keep > uint(math.MaxInt) {
-		dsklog.Dlogger.Debug("keep value overflow")
-		return nil, fmt.Errorf("keep count of %d exceeds maximum %d", keep, math.MaxInt)
-	}
-	keepThreshold := int(keep)
-
-	var reflinked []string
-	var errs []error
-
-	for hash, files := range d.filesMap {
-		if uint(len(files)) <= keep {
-			continue
-		}
-
-		keepCount := keepThreshold
-		if keepCount > len(files) {
-			keepCount = len(files)
-		}
-
-		// Survivors remain as real files. We clone all converted duplicates from the first survivor.
-		survivors := append([]string(nil), files[:keepCount]...)
-		target := survivors[0]
-
-		for _, path := range files[keepCount:] {
-			if err := dfs.ReflinkReplace(path, target); err != nil {
-				errs = append(errs, fmt.Errorf("reflink %s -> %s: %w", path, target, err))
-				// Preserve logical membership if the clone attempt fails; the original
-				// duplicate file is left untouched by ReflinkReplace.
-				survivors = append(survivors, path)
-				continue
-			}
-			dsklog.Dlogger.Infof("Converted duplicate to reflink: %s -> %s", path, target)
-			reflinked = append(reflinked, path)
-		}
-
-		if len(survivors) == 0 {
-			delete(d.filesMap, hash)
-			delete(d.matches, hash)
-			continue
-		}
-
-		d.filesMap[hash] = survivors
-	}
-
-	if len(errs) > 0 {
-		return reflinked, errors.Join(errs...)
-	}
-
-	return reflinked, nil
 }

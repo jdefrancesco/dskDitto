@@ -10,15 +10,16 @@ import (
 )
 
 func newLayoutTestModel(width, height int) *model {
-	m := &model{
+	m := listed(&model{
 		mode:   modeTree,
 		width:  width,
 		height: height,
-		groups: []*dupview.Group{
+	}, dupview.Model{
+		Groups: []*dupview.Group{
 			{Title: "abc1234 - 2 files - 1 KiB", Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2", Marked: true}}},
 		},
-	}
-	m.rebuildVisibleNodes()
+	})
+	m.list.Rebuild()
 	return m
 }
 
@@ -51,7 +52,7 @@ func TestTreeViewStartsWithTheListAndEndsWithOneStatusLine(t *testing.T) {
 
 func TestListUsesEveryLineButTheStatusLine(t *testing.T) {
 	m := newLayoutTestModel(80, 10)
-	m.deleteResult = "Deleted 1 file."
+	m.list.Result = "Deleted 1 file."
 
 	if got := m.listAreaHeight(); got != 9 {
 		t.Fatalf("listAreaHeight = %d, want 9", got)
@@ -72,7 +73,7 @@ func TestStatusLine(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newLayoutTestModel(120, 10)
-			m.deleteResult = tc.result
+			m.list.Result = tc.result
 
 			line := m.statusLine(120)
 
@@ -92,7 +93,7 @@ func TestStatusLine(t *testing.T) {
 
 func TestStatusLineFitsTheWidth(t *testing.T) {
 	m := newLayoutTestModel(30, 10)
-	m.deleteResult = "Deleted 120 files. Skipped 3 groups where no other copy would remain."
+	m.list.Result = "Deleted 120 files. Skipped 3 groups where no other copy would remain."
 
 	if got := lipgloss.Width(m.statusLine(30)); got > 30 {
 		t.Fatalf("status line is %d wide, want at most 30", got)
@@ -143,12 +144,12 @@ func TestHelpListsEveryKeyAndExplainsSorting(t *testing.T) {
 
 func TestMouseClickOnTheFirstLineSelectsTheFirstRow(t *testing.T) {
 	m := newLayoutTestModel(80, 10)
-	m.cursor = 2
+	m.list.Cursor = 2
 
 	m.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Y: 0})
 
-	if m.cursor != 0 {
-		t.Fatalf("cursor = %d, want 0", m.cursor)
+	if m.list.Cursor != 0 {
+		t.Fatalf("cursor = %d, want 0", m.list.Cursor)
 	}
 }
 
@@ -164,4 +165,11 @@ func TestCtrlCQuitsFromTheHelp(t *testing.T) {
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatalf("expected a quit message")
 	}
+}
+
+// listed gives m a duplicate list built from results, the way newModel builds
+// one, and returns m.
+func listed(m *model, results dupview.Model) *model {
+	m.list = dupview.NewList(&results, m.listAreaHeight)
+	return m
 }

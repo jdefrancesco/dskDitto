@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
@@ -90,51 +89,20 @@ func closeWritten(file *os.File, path string, err *error) {
 	}
 }
 
-// collectExportSummary builds an exportSummary containing deduplicated file groups,
-// filtered by the minimum duplicate threshold, sorted by hash, and enriched with file sizes.
+// collectExportSummary builds an exportSummary of the groups that meet the
+// minimum duplicate threshold, in the order Groups gives, with file sizes.
 func (d *Dmap) collectExportSummary() exportSummary {
-	if d == nil {
-		return exportSummary{}
-	}
-
-	type groupData struct {
-		hash  string
-		info  MatchInfo
-		files []string
-	}
-
-	groups := make([]groupData, 0, len(d.filesMap))
-	for digest, files := range d.filesMap {
-		if uint(len(files)) < d.minDuplicates {
-			continue
-		}
-		groups = append(groups, groupData{
-			hash:  fmt.Sprintf("%x", digest),
-			info:  d.MatchInfo(digest),
-			files: append([]string(nil), files...),
-		})
-	}
-
-	sort.Slice(groups, func(i, j int) bool {
-		if groups[i].info.Type != groups[j].info.Type {
-			return groups[i].info.Type < groups[j].info.Type
-		}
-		if groups[i].info.Key != groups[j].info.Key {
-			return groups[i].info.Key < groups[j].info.Key
-		}
-		return groups[i].hash < groups[j].hash
-	})
-
+	groups := d.Groups()
 	exportGroups := make([]exportGroup, 0, len(groups))
 	for _, g := range groups {
 		item := exportGroup{
-			MatchType:      string(g.info.Type),
-			MatchKey:       g.info.Key,
-			Hash:           g.hash,
-			DuplicateCount: len(g.files),
-			Files:          make([]exportFile, 0, len(g.files)),
+			MatchType:      string(g.Match.Type),
+			MatchKey:       g.Match.Key,
+			Hash:           fmt.Sprintf("%x", g.Digest),
+			DuplicateCount: len(g.Files),
+			Files:          make([]exportFile, 0, len(g.Files)),
 		}
-		for _, path := range g.files {
+		for _, path := range g.Files {
 			item.Files = append(item.Files, exportFile{
 				Path: path,
 				Size: dfs.GetFileSize(path),

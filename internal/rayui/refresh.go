@@ -48,7 +48,7 @@ func (a *app) startRefresh(manual bool) {
 	if a.refreshDone != nil {
 		return
 	}
-	paths := dupview.PendingPaths(a.results.Groups)
+	paths := dupview.PendingPaths(a.list.Groups)
 	done := make(chan refreshDone, 1)
 	a.refreshDone = done
 	go func() {
@@ -78,47 +78,5 @@ func (a *app) pollRefresh() {
 func (a *app) applyRefresh(done refreshDone) {
 	a.refreshDone = nil
 	a.lastCheckTook = done.check.Took
-	result, message := dupview.Refresh(a.results.Groups, done.check, a.results.MinDuplicates)
-	if message != "" {
-		a.results.Result = message
-	}
-	if result.MissingFiles == 0 {
-		return
-	}
-
-	cursorAnchor := dupview.AnchorRow(a.results.Groups, a.rowAt(a.cursor))
-	infoAnchor := dupview.AnchorRow(a.results.Groups, dupview.Row{Group: a.lastGroupIdx, File: -1})
-	a.results.Groups = result.Groups
-	a.rebuildVisibleNodes()
-	a.lastGroupIdx = infoAnchor.GroupIn(a.results.Groups)
-	if row := cursorAnchor.RowIn(a.results.Groups, a.rows()); row >= 0 {
-		a.cursor = row
-	} else {
-		a.cursor = clamp(a.cursor, 0, max(len(a.visible)-1, 0))
-	}
-	a.adjustScroll()
-}
-
-// rowAt describes visible row i for dupview, or no row when i is out of range.
-func (a *app) rowAt(i int) dupview.Row {
-	if i < 0 || i >= len(a.visible) {
-		return dupview.Row{Group: -1, File: -1}
-	}
-	return toRow(a.visible[i])
-}
-
-// rows describes every visible row for dupview.
-func (a *app) rows() []dupview.Row {
-	rows := make([]dupview.Row, len(a.visible))
-	for i, ref := range a.visible {
-		rows[i] = toRow(ref)
-	}
-	return rows
-}
-
-func toRow(ref nodeRef) dupview.Row {
-	if ref.typ == nodeGroup {
-		return dupview.Row{Group: ref.group, File: -1}
-	}
-	return dupview.Row{Group: ref.group, File: ref.file}
+	a.list.ApplyRefresh(done.check)
 }

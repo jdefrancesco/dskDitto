@@ -4,14 +4,13 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
-	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 	"unicode"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
-	"github.com/jdefrancesco/dskDitto/internal/dsklog"
 	"github.com/jdefrancesco/dskDitto/pkg/utils"
 )
 
@@ -41,9 +40,11 @@ type SortMode int
 const (
 	SortByTotalSize SortMode = iota
 	SortByCount
+	// SortByPath orders groups A to Z by their alphabetically first file.
+	SortByPath
 )
 
-const SortModeCount = 2
+const SortModeCount = 3
 
 type FileEntry struct {
 	Path    string
@@ -82,22 +83,17 @@ func New(dMap *dmap.Dmap, opts Options) *Model {
 	}
 
 	m.MinDuplicates = dMap.MinDuplicates()
-	for hash, files := range dMap.GetMap() {
-		if uint(len(files)) < m.MinDuplicates {
-			continue
-		}
-
-		entries := make([]*FileEntry, len(files))
+	for _, found := range dMap.Groups() {
+		entries := make([]*FileEntry, len(found.Files))
 		var totalSize uint64
-		for i, file := range files {
+		for i, file := range found.Files {
 			entries[i] = &FileEntry{Path: file, Size: fileSize(dMap, file)}
 			totalSize += entries[i].Size
 		}
-		matchInfo := dMap.MatchInfo(hash)
 		group := &Group{
-			Hash:      hash,
-			MatchInfo: matchInfo,
-			Title:     FormatGroupTitle(hash, matchInfo, len(files), totalSize),
+			Hash:      found.Digest,
+			MatchInfo: found.Match,
+			Title:     FormatGroupTitle(found.Digest, found.Match, len(found.Files), totalSize),
 			Expanded:  true,
 			TotalSz:   totalSize,
 			Files:     entries,
@@ -163,21 +159,41 @@ func SortGroups(groups []*Group, mode SortMode) {
 			}
 			return si > sj
 		})
+	case SortByPath:
+		sortGroupsByPath(groups)
 	default:
 		SortGroups(groups, SortByTotalSize)
 	}
 }
 
-func MarkedEntries(groups []*Group) []*FileEntry {
-	var entries []*FileEntry
-	for _, group := range groups {
-		for _, entry := range group.Files {
-			if entry.Marked {
-				entries = append(entries, entry)
-			}
+func sortGroupsByPath(groups []*Group) {
+	sort.SliceStable(groups, func(i, j int) bool {
+		left := groupPathSortKey(groups[i])
+		right := groupPathSortKey(groups[j])
+		if left == right {
+			return groups[i].Title < groups[j].Title
+		}
+		return left < right
+	})
+}
+
+// groupPathSortKey returns the group's alphabetically first path, ignoring
+// case.
+func groupPathSortKey(group *Group) string {
+	if group == nil {
+		return ""
+	}
+	key := ""
+	for _, entry := range group.Files {
+		if entry == nil || entry.Path == "" {
+			continue
+		}
+		path := strings.ToLower(entry.Path)
+		if key == "" || path < key {
+			key = path
 		}
 	}
-	return entries
+	return key
 }
 
 func CountMarked(groups []*Group) int {
@@ -190,178 +206,6 @@ func CountMarked(groups []*Group) int {
 		}
 	}
 	return count
-}
-
-func DeleteMarked(groups []*Group) string {
-	if len(groups) == 0 {
-		return ""
-	}
-
-	var deleted, failures int
-	for _, entry := range MarkedEntries(groups) {
-		err := os.Remove(entry.Path)
-		if err != nil {
-			entry.Status = FileStatusError
-			entry.Message = err.Error()
-			if dsklog.Dlogger != nil {
-				dsklog.Dlogger.Errorf("Failed to delete file %s: %v", entry.Path, err)
-			}
-			failures++
-		} else {
-			entry.Status = FileStatusDeleted
-			entry.Message = fmt.Sprintf("deleted (%s)", filepath.Base(entry.Path))
-			if dsklog.Dlogger != nil {
-				dsklog.Dlogger.Infof("Successfully deleted file: %s", entry.Path)
-			}
-			deleted++
-		}
-		entry.Marked = false
-	}
-
-	switch {
-	case deleted == 0 && failures == 0:
-		return "No files were deleted."
-	case failures == 0:
-		return fmt.Sprintf("Deleted %d file(s).", deleted)
-	case deleted == 0:
-		return fmt.Sprintf("Failed to delete %d file(s).", failures)
-	default:
-		return fmt.Sprintf("Deleted %d file(s); %d error(s) occurred.", deleted, failures)
-	}
-}
-
-func LinkMarked(groups []*Group) string {
-	if len(groups) == 0 {
-		return ""
-	}
-
-	var linked, failures int
-	for _, group := range groups {
-		target := survivorOnDisk(group)
-		if target == nil {
-			for _, entry := range group.Files {
-				if !entry.Marked {
-					continue
-				}
-				entry.Status = FileStatusError
-				entry.Message = "no unmarked file to link to"
-				entry.Marked = false
-				failures++
-			}
-			continue
-		}
-
-		for _, entry := range group.Files {
-			if !entry.Marked {
-				continue
-			}
-			if entry.Status == FileStatusDeleted {
-				entry.Marked = false
-				continue
-			}
-
-			if err := os.Remove(entry.Path); err != nil {
-				entry.Status = FileStatusError
-				entry.Message = err.Error()
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Errorf("Failed to remove file for relink %s: %v", entry.Path, err)
-				}
-				failures++
-				entry.Marked = false
-				continue
-			}
-			if err := os.Symlink(target.Path, entry.Path); err != nil {
-				entry.Status = FileStatusError
-				entry.Message = err.Error()
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Errorf("Failed to create symlink %s -> %s: %v", entry.Path, target.Path, err)
-				}
-				failures++
-				entry.Marked = false
-				continue
-			}
-			entry.Status = FileStatusLinked
-			entry.Message = fmt.Sprintf("linked -> %s", filepath.Base(target.Path))
-			if dsklog.Dlogger != nil {
-				dsklog.Dlogger.Infof("Converted duplicate to symlink: %s -> %s", entry.Path, target.Path)
-			}
-			linked++
-			entry.Marked = false
-		}
-	}
-
-	switch {
-	case linked == 0 && failures == 0:
-		return "No files were converted."
-	case failures == 0:
-		return fmt.Sprintf("Converted %d file(s) to symlinks.", linked)
-	case linked == 0:
-		return fmt.Sprintf("Failed to convert %d file(s) to symlinks.", failures)
-	default:
-		return fmt.Sprintf("Converted %d file(s); %d error(s) occurred.", linked, failures)
-	}
-}
-
-func ReflinkMarked(groups []*Group) string {
-	if len(groups) == 0 {
-		return ""
-	}
-
-	var reflinked, failures int
-	for _, group := range groups {
-		target := survivorOnDisk(group)
-		if target == nil {
-			for _, entry := range group.Files {
-				if !entry.Marked {
-					continue
-				}
-				entry.Status = FileStatusError
-				entry.Message = "no unmarked file to reflink from"
-				entry.Marked = false
-				failures++
-			}
-			continue
-		}
-
-		for _, entry := range group.Files {
-			if !entry.Marked {
-				continue
-			}
-			if entry.Status == FileStatusDeleted {
-				entry.Marked = false
-				continue
-			}
-
-			if err := dfs.ReflinkReplace(entry.Path, target.Path); err != nil {
-				entry.Status = FileStatusError
-				entry.Message = err.Error()
-				if dsklog.Dlogger != nil {
-					dsklog.Dlogger.Errorf("Failed to reflink %s -> %s: %v", entry.Path, target.Path, err)
-				}
-				failures++
-				entry.Marked = false
-				continue
-			}
-			entry.Status = FileStatusReflinked
-			entry.Message = fmt.Sprintf("reflinked -> %s", filepath.Base(target.Path))
-			if dsklog.Dlogger != nil {
-				dsklog.Dlogger.Infof("Converted duplicate to reflink: %s -> %s", entry.Path, target.Path)
-			}
-			reflinked++
-			entry.Marked = false
-		}
-	}
-
-	switch {
-	case reflinked == 0 && failures == 0:
-		return "No files were converted."
-	case failures == 0:
-		return fmt.Sprintf("Converted %d file(s) to reflinks.", reflinked)
-	case reflinked == 0:
-		return fmt.Sprintf("Failed to convert %d file(s) to reflinks.", failures)
-	default:
-		return fmt.Sprintf("Converted %d file(s); %d error(s) occurred.", reflinked, failures)
-	}
 }
 
 // EstimateGroupTotalSize sums the sizes of files in a duplicate group. It

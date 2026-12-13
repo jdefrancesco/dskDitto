@@ -9,7 +9,7 @@ import (
 )
 
 func TestInitSchedulesTheFirstAutomaticRefresh(t *testing.T) {
-	m := &model{mode: modeTree}
+	m := listed(&model{mode: modeTree}, dupview.Model{})
 
 	if cmd := m.Init(); cmd == nil {
 		t.Fatalf("expected Init to schedule an automatic refresh")
@@ -18,37 +18,37 @@ func TestInitSchedulesTheFirstAutomaticRefresh(t *testing.T) {
 
 func TestAutoRefreshDropsFilesRemovedElsewhere(t *testing.T) {
 	paths := writeFiles(t, t.TempDir(), "a1", "a2", "a3")
-	m := &model{mode: modeTree, minDuplicates: 2, groups: []*dupview.Group{groupFor(1, paths...)}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{mode: modeTree}, dupview.Model{MinDuplicates: 2, Groups: []*dupview.Group{groupFor(1, paths...)}})
+	m.list.Rebuild()
 	if err := os.Remove(paths[2]); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
 	runRefresh(t, m, m.autoRefresh())
 
-	if len(m.groups) != 1 || len(m.groups[0].Files) != 2 {
-		t.Fatalf("expected one group with two files left, got %+v", m.groups)
+	if len(m.list.Groups) != 1 || len(m.list.Groups[0].Files) != 2 {
+		t.Fatalf("expected one group with two files left, got %+v", m.list.Groups)
 	}
-	if want := "1 file no longer exists."; m.deleteResult != want {
-		t.Fatalf("result = %q, want %q", m.deleteResult, want)
+	if want := "1 file no longer exists."; m.list.Result != want {
+		t.Fatalf("result = %q, want %q", m.list.Result, want)
 	}
 }
 
 func TestAutoRefreshIsQuietWhenNothingChanged(t *testing.T) {
 	paths := writeFiles(t, t.TempDir(), "a1", "a2")
-	m := &model{mode: modeTree, deleteResult: "Deleted 1 file.", groups: []*dupview.Group{groupFor(1, paths...)}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{mode: modeTree}, dupview.Model{Result: "Deleted 1 file.", Groups: []*dupview.Group{groupFor(1, paths...)}})
+	m.list.Rebuild()
 
 	runRefresh(t, m, m.autoRefresh())
 
-	if m.deleteResult != "Deleted 1 file." {
-		t.Fatalf("expected the previous result to stay, got %q", m.deleteResult)
+	if m.list.Result != "Deleted 1 file." {
+		t.Fatalf("expected the previous result to stay, got %q", m.list.Result)
 	}
 }
 
 func TestAutoRefreshWaitsForTheListToBeShown(t *testing.T) {
 	for _, mode := range []viewMode{modeHelp, modeConfirm} {
-		m := &model{mode: mode, groups: []*dupview.Group{groupFor(1, "/a", "/b")}}
+		m := listed(&model{mode: mode}, dupview.Model{Groups: []*dupview.Group{groupFor(1, "/a", "/b")}})
 
 		if cmd := m.autoRefresh(); cmd != nil {
 			t.Fatalf("mode %d: expected no refresh while the list is hidden", mode)
@@ -60,7 +60,7 @@ func TestAutoRefreshWaitsForTheListToBeShown(t *testing.T) {
 }
 
 func TestAutoRefreshIsSkippedWhileACheckRuns(t *testing.T) {
-	m := &model{mode: modeTree, refreshing: true, groups: []*dupview.Group{groupFor(1, "/a", "/b")}}
+	m := listed(&model{mode: modeTree, refreshing: true}, dupview.Model{Groups: []*dupview.Group{groupFor(1, "/a", "/b")}})
 
 	if cmd := m.autoRefresh(); cmd != nil {
 		t.Fatalf("expected no second check while one is running")
@@ -68,7 +68,7 @@ func TestAutoRefreshIsSkippedWhileACheckRuns(t *testing.T) {
 }
 
 func TestAutoRefreshTickAlwaysSchedulesTheNextOne(t *testing.T) {
-	m := &model{mode: modeHelp}
+	m := listed(&model{mode: modeHelp}, dupview.Model{})
 
 	if _, cmd := m.Update(autoRefreshMsg{}); cmd == nil {
 		t.Fatalf("expected the next automatic refresh to be scheduled")
@@ -76,7 +76,7 @@ func TestAutoRefreshTickAlwaysSchedulesTheNextOne(t *testing.T) {
 }
 
 func TestRefreshRecordsHowLongTheCheckTook(t *testing.T) {
-	m := &model{mode: modeTree, refreshing: true}
+	m := listed(&model{mode: modeTree, refreshing: true}, dupview.Model{})
 	took := 1500 * time.Millisecond
 
 	m.Update(refreshDoneMsg{check: dupview.RefreshCheck{Took: took}})

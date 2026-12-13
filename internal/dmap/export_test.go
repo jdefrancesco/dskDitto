@@ -56,16 +56,3 @@ func TestCloseWrittenLeavesNoErrorOnSuccess(t *testing.T) {
 		t.Fatalf("err = %v, want nil", err)
 	}
 }
-
-func TestShowResultsBulletPrintsWithoutError(t *testing.T) {
-	d, err := NewDmap(2)
-	if err != nil {
-		t.Fatalf("NewDmap: %v", err)
-	}
-	d.AddNamePath("same.txt", "/a/same.txt")
-	d.AddNamePath("same.txt", "/b/same.txt")
-
-	if err := d.ShowResultsBullet(); err != nil {
-		t.Fatalf("ShowResultsBullet: %v", err)
-	}
-}

@@ -12,36 +12,16 @@ import (
 	"github.com/jdefrancesco/dskDitto/internal/dupview"
 )
 
-// TestGenerateConfirmationCodes tests the GenConfirmationCode function
-func TestGenerateConfirmationCodes(t *testing.T) {
-
-	for i := range 100 {
-		code := GenConfirmationCode()
-
-		if len(code) < 5 || len(code) > 8 {
-			t.Errorf("Generated code length out of bounds: got %d, want between 5 and 8", len(code))
-		}
-		for _, c := range code {
-			if !strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", c) {
-				t.Errorf("Generated code contains invalid character: %q", c)
-			}
-		}
-
-		if i%10 == 0 {
-			t.Logf("Sample generated code: %s", code)
-		}
-	}
-}
-
 func TestStartConfirmationPromptUsesSafePromptByDefault(t *testing.T) {
-	m := &model{
+	m := listed(&model{
 		mode: modeTree,
-		groups: []*dupview.Group{
+	}, dupview.Model{
+		Groups: []*dupview.Group{
 			{Files: []*dupview.FileEntry{{Path: "/tmp/marked", Marked: true}}},
 		},
-	}
+	})
 
-	m.startConfirmationPrompt(confirmDelete)
+	m.startConfirmationPrompt(dupview.ActionDelete)
 
 	if m.mode != modeConfirm {
 		t.Fatalf("expected confirmation mode")
@@ -61,15 +41,16 @@ func TestStartConfirmationPromptSkipsPromptWhenConfigured(t *testing.T) {
 		}
 	}
 
-	m := &model{
-		mode: modeTree,
-		groups: []*dupview.Group{
+	m := listed(&model{
+		mode:         modeTree,
+		applyOptions: dupview.ApplyOptions{SkipConfirm: true},
+	}, dupview.Model{
+		Groups: []*dupview.Group{
 			{Files: []*dupview.FileEntry{{Path: keeper}, {Path: path, Marked: true}}},
 		},
-		applyOptions: dupview.ApplyOptions{SkipConfirm: true},
-	}
+	})
 
-	m.startConfirmationPrompt(confirmDelete)
+	m.startConfirmationPrompt(dupview.ActionDelete)
 
 	if m.mode != modeTree {
 		t.Fatalf("expected tree mode after direct delete")
@@ -77,8 +58,8 @@ func TestStartConfirmationPromptSkipsPromptWhenConfigured(t *testing.T) {
 	if m.confirmCode != "" {
 		t.Fatalf("did not expect confirmation code")
 	}
-	if !strings.Contains(m.deleteResult, "Deleted 1 file") {
-		t.Fatalf("expected delete result, got %q", m.deleteResult)
+	if !strings.Contains(m.list.Result, "Deleted 1 file") {
+		t.Fatalf("expected delete result, got %q", m.list.Result)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("expected marked file to be deleted, stat err: %v", err)
@@ -86,47 +67,50 @@ func TestStartConfirmationPromptSkipsPromptWhenConfigured(t *testing.T) {
 }
 
 func TestHandleTreeKeysReflinkStartsConfirmation(t *testing.T) {
-	m := &model{
+	m := listed(&model{
 		mode: modeTree,
-		groups: []*dupview.Group{
+	}, dupview.Model{
+		Groups: []*dupview.Group{
 			{Files: []*dupview.FileEntry{{Path: "/tmp/marked", Marked: true}}},
 		},
-	}
+	})
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("R")})
 
 	if m.mode != modeConfirm {
 		t.Fatalf("expected confirmation mode")
 	}
-	if m.action != confirmReflink {
+	if m.action != dupview.ActionReflink {
 		t.Fatalf("expected reflink action, got %v", m.action)
 	}
 }
 
 func TestHandleTreeKeysSortsAlphabeticallyWithThree(t *testing.T) {
-	m := &model{
-		mode:     modeTree,
-		sortMode: sortByTotalSize,
-		groups: []*dupview.Group{
+	m := listed(&model{
+		mode: modeTree,
+	}, dupview.Model{
+		SortMode: dupview.SortByTotalSize,
+		Groups: []*dupview.Group{
 			{Title: "zeta", TotalSz: 300, Files: []*dupview.FileEntry{{Path: "/var/zeta.bin"}}},
 			{Title: "alpha", TotalSz: 100, Files: []*dupview.FileEntry{{Path: "/Users/example/alpha.bin"}}},
 		},
-	}
+	})
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("3")})
 
-	if m.sortMode != sortByPath {
-		t.Fatalf("expected path sort mode, got %v", m.sortMode)
+	if m.list.SortMode != dupview.SortByPath {
+		t.Fatalf("expected path sort mode, got %v", m.list.SortMode)
 	}
-	if got := m.groups[0].Title; got != "alpha" {
+	if got := m.list.Groups[0].Title; got != "alpha" {
 		t.Fatalf("expected alphabetically first group first, got %q", got)
 	}
 }
 
 func TestHandleTreeKeysCollapseAndOpenAllGroups(t *testing.T) {
-	m := &model{
+	m := listed(&model{
 		mode: modeTree,
-		groups: []*dupview.Group{
+	}, dupview.Model{
+		Groups: []*dupview.Group{
 			{
 				Expanded: true,
 				Files: []*dupview.FileEntry{
@@ -139,28 +123,28 @@ func TestHandleTreeKeysCollapseAndOpenAllGroups(t *testing.T) {
 				Files:    []*dupview.FileEntry{{Path: "/tmp/c"}},
 			},
 		},
-	}
-	m.rebuildVisibleNodes()
+	})
+	m.list.Rebuild()
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
-	if m.groups[0].Expanded || m.groups[1].Expanded {
+	if m.list.Groups[0].Expanded || m.list.Groups[1].Expanded {
 		t.Fatalf("expected all groups to collapse")
 	}
-	if got, want := len(m.visible), 2; got != want {
+	if got, want := len(m.list.Rows), 2; got != want {
 		t.Fatalf("expected only group rows after collapse, got %d want %d", got, want)
 	}
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
-	if !m.groups[0].Expanded || !m.groups[1].Expanded {
+	if !m.list.Groups[0].Expanded || !m.list.Groups[1].Expanded {
 		t.Fatalf("expected all groups to open")
 	}
-	if got, want := len(m.visible), 5; got != want {
+	if got, want := len(m.list.Rows), 5; got != want {
 		t.Fatalf("expected group and file rows after open, got %d want %d", got, want)
 	}
 }
 
 func TestFormatFileStatusReflinked(t *testing.T) {
-	entry := &fileEntry{Path: "/tmp/dup.bin", Status: fileStatusReflinked, Message: "reflinked -> /tmp/target.bin"}
+	entry := &dupview.FileEntry{Path: "/tmp/dup.bin", Status: dupview.FileStatusReflinked, Message: "reflinked -> /tmp/target.bin"}
 
 	got := formatFileStatus(entry, 40)
 	if !strings.Contains(got, "REFLINK") {
@@ -169,20 +153,19 @@ func TestFormatFileStatusReflinked(t *testing.T) {
 }
 
 func TestToggleCurrentFileMarkAllowsFuzzyGroup(t *testing.T) {
-	m := &model{
-		groups: []*dupview.Group{
+	m := listed(&model{}, dupview.Model{
+		Groups: []*dupview.Group{
 			{
 				MatchInfo: dmap.MatchInfo{Type: dmap.MatchFuzzy, Key: "near-content"},
 				Expanded:  true,
 				Files:     []*dupview.FileEntry{{Path: "/tmp/fuzzy.bin"}},
 			},
 		},
-		visible: []nodeRef{{typ: nodeGroup, group: 0}, {typ: nodeFile, group: 0, file: 0}},
-		cursor:  1,
-	}
+	})
+	m.list.MoveTo(1)
 
-	m.toggleCurrentFileMark()
-	if !m.groups[0].Files[0].Marked {
+	m.list.ToggleMarkAndAdvance()
+	if !m.list.Groups[0].Files[0].Marked {
 		t.Fatalf("expected fuzzy file to become marked")
 	}
 }
@@ -190,15 +173,16 @@ func TestToggleCurrentFileMarkAllowsFuzzyGroup(t *testing.T) {
 func TestMarkKeyAdvancesCursorToNextEntry(t *testing.T) {
 	// Layout: [0] group A (expanded), [1] /a/1, [2] /a/2, [3] group B (expanded), [4] /b/1
 	newTestModel := func(cursor int) *model {
-		m := &model{
+		m := listed(&model{
 			mode: modeTree,
-			groups: []*dupview.Group{
+		}, dupview.Model{
+			Groups: []*dupview.Group{
 				{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}},
-				{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2", Status: fileStatusDeleted}}},
+				{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2", Status: dupview.FileStatusDeleted}}},
 			},
-		}
-		m.rebuildVisibleNodes()
-		m.cursor = cursor
+		})
+		m.list.Rebuild()
+		m.list.Cursor = cursor
 		return m
 	}
 
@@ -226,10 +210,10 @@ func TestMarkKeyAdvancesCursorToNextEntry(t *testing.T) {
 
 			m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(tc.key)})
 
-			if m.cursor != tc.wantCursor {
-				t.Fatalf("cursor = %d, want %d", m.cursor, tc.wantCursor)
+			if m.list.Cursor != tc.wantCursor {
+				t.Fatalf("cursor = %d, want %d", m.list.Cursor, tc.wantCursor)
 			}
-			if got := m.groups[tc.group].Files[tc.file].Marked; got != tc.wantMarked {
+			if got := m.list.Groups[tc.group].Files[tc.file].Marked; got != tc.wantMarked {
 				t.Fatalf("marked = %v, want %v", got, tc.wantMarked)
 			}
 		})
@@ -237,25 +221,26 @@ func TestMarkKeyAdvancesCursorToNextEntry(t *testing.T) {
 }
 
 func TestMarkKeyOnLastRowKeepsCursorInBounds(t *testing.T) {
-	m := &model{
-		mode:   modeTree,
-		groups: []*dupview.Group{{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}},
-	}
-	m.rebuildVisibleNodes()
-	m.cursor = len(m.visible) - 1
+	m := listed(&model{
+		mode: modeTree,
+	}, dupview.Model{
+		Groups: []*dupview.Group{{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}},
+	})
+	m.list.Rebuild()
+	m.list.Cursor = len(m.list.Rows) - 1
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
 
-	if m.cursor != len(m.visible)-1 {
-		t.Fatalf("cursor = %d, want last row %d", m.cursor, len(m.visible)-1)
+	if m.list.Cursor != len(m.list.Rows)-1 {
+		t.Fatalf("cursor = %d, want last row %d", m.list.Cursor, len(m.list.Rows)-1)
 	}
-	if !m.groups[0].Files[1].Marked {
+	if !m.list.Groups[0].Files[1].Marked {
 		t.Fatalf("expected last file to be marked")
 	}
 }
 
 func TestEffectiveWidthUsesWideTerminalWidth(t *testing.T) {
-	m := &model{width: 180}
+	m := listed(&model{width: 180}, dupview.Model{})
 
 	if got := m.effectiveWidth(); got != 180 {
 		t.Fatalf("expected effective width to use terminal width, got %d", got)
@@ -263,7 +248,7 @@ func TestEffectiveWidthUsesWideTerminalWidth(t *testing.T) {
 }
 
 func TestFormatFileStatusSkipped(t *testing.T) {
-	entry := &fileEntry{Path: "/tmp/dup.bin", Status: dupview.FileStatusSkipped, Message: "no other copy would remain"}
+	entry := &dupview.FileEntry{Path: "/tmp/dup.bin", Status: dupview.FileStatusSkipped, Message: "no other copy would remain"}
 
 	got := formatFileStatus(entry, 60)
 	if !strings.Contains(got, "SKIPPED: no other copy would remain") {
@@ -272,56 +257,59 @@ func TestFormatFileStatusSkipped(t *testing.T) {
 }
 
 func TestMarkKeyOnMarkedGroupHeaderKeepsEveryCopy(t *testing.T) {
-	m := &model{
+	m := listed(&model{
 		mode: modeTree,
-		groups: []*dupview.Group{
+	}, dupview.Model{
+		Groups: []*dupview.Group{
 			{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2", Marked: true}}},
 			{Expanded: false, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2"}}},
 		},
-	}
-	m.rebuildVisibleNodes()
+	})
+	m.list.Rebuild()
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" ")})
 
-	if dupview.GroupHasMarks(m.groups[0]) {
+	if dupview.GroupHasMarks(m.list.Groups[0]) {
 		t.Fatalf("expected the group to keep every copy")
 	}
-	if m.cursor != 3 {
-		t.Fatalf("cursor = %d, want next group header at 3", m.cursor)
+	if m.list.Cursor != 3 {
+		t.Fatalf("cursor = %d, want next group header at 3", m.list.Cursor)
 	}
 }
 
 func TestMarkKeyOnLastGroupHeaderKeepsCursor(t *testing.T) {
-	m := &model{
-		mode:   modeTree,
-		groups: []*dupview.Group{{Expanded: false, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}},
-	}
-	m.rebuildVisibleNodes()
+	m := listed(&model{
+		mode: modeTree,
+	}, dupview.Model{
+		Groups: []*dupview.Group{{Expanded: false, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}}}},
+	})
+	m.list.Rebuild()
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
 
-	if m.cursor != 0 {
-		t.Fatalf("cursor = %d, want 0", m.cursor)
+	if m.list.Cursor != 0 {
+		t.Fatalf("cursor = %d, want 0", m.list.Cursor)
 	}
-	if !m.groups[0].Files[1].Marked {
+	if !m.list.Groups[0].Files[1].Marked {
 		t.Fatalf("expected the group to be marked")
 	}
 }
 
 func TestMarkAllKeyKeepsOneCopyPerGroup(t *testing.T) {
-	m := &model{
+	m := listed(&model{
 		mode: modeTree,
-		groups: []*dupview.Group{
+	}, dupview.Model{
+		Groups: []*dupview.Group{
 			{Expanded: true, Files: []*dupview.FileEntry{{Path: "/a/1"}, {Path: "/a/2"}, {Path: "/a/3"}}},
 			{Expanded: true, Files: []*dupview.FileEntry{{Path: "/b/1"}, {Path: "/b/2"}}},
 		},
-		deleteResult: "old result",
-	}
-	m.rebuildVisibleNodes()
+		Result: "old result",
+	})
+	m.list.Rebuild()
 
 	m.handleTreeKeys(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
 
-	for i, group := range m.groups {
+	for i, group := range m.list.Groups {
 		if group.Files[0].Marked {
 			t.Fatalf("group %d: expected the first copy to be kept", i)
 		}
@@ -331,8 +319,8 @@ func TestMarkAllKeyKeepsOneCopyPerGroup(t *testing.T) {
 			}
 		}
 	}
-	if m.deleteResult != "" {
-		t.Fatalf("expected the old result to be cleared, got %q", m.deleteResult)
+	if m.list.Result != "" {
+		t.Fatalf("expected the old result to be cleared, got %q", m.list.Result)
 	}
 }
 
@@ -349,9 +337,9 @@ func TestGroupLineShowsWhetherTheGroupIsMarked(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			m := &model{width: 80, groups: []*dupview.Group{{Title: "abc1234 - 2 files - 1 KiB", Files: tc.files}}}
+			m := listed(&model{width: 80}, dupview.Model{Groups: []*dupview.Group{{Title: "abc1234 - 2 files - 1 KiB", Files: tc.files}}})
 
-			line := m.renderNodeLine(nodeRef{typ: nodeGroup, group: 0}, false)
+			line := m.renderNodeLine(dupview.Row{Group: 0, File: -1}, false)
 
 			if !strings.Contains(line, tc.want) || strings.Contains(line, tc.notWant) {
 				t.Fatalf("group line %q: want %q and not %q", line, tc.want, tc.notWant)

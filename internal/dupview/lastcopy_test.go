@@ -96,8 +96,8 @@ func TestApplyMarkedNeverRemovesTheLastCopy(t *testing.T) {
 					if err != nil {
 						t.Fatalf("ApplyMarked error: %v", err)
 					}
-					if !strings.Contains(result, "Skipped 1 group") {
-						t.Fatalf("result %q should report the skipped group", result)
+					if !strings.Contains(result.Summary(), "Skipped 1 group") {
+						t.Fatalf("result %q should report the skipped group", result.Summary())
 					}
 					assertUntouched(t, paths[1], paths[2])
 					assertSkipped(t, wantSkipped...)
@@ -128,8 +128,8 @@ func TestApplyMarkedSkipsOnlyUnsafeGroups(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyMarked error: %v", err)
 	}
-	if !strings.Contains(result, "Deleted 1 file") || !strings.Contains(result, "Skipped 1 group") {
-		t.Fatalf("result %q should report one deletion and one skipped group", result)
+	if !strings.Contains(result.Summary(), "Deleted 1 file") || !strings.Contains(result.Summary(), "Skipped 1 group") {
+		t.Fatalf("result %q should report one deletion and one skipped group", result.Summary())
 	}
 	assertUntouched(t, unsafePaths...)
 	assertUntouched(t, safePaths[0])

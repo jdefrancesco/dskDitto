@@ -1,9 +1,6 @@
 package dupview
 
-import (
-	"fmt"
-	"os"
-)
+import "os"
 
 // lastCopyMessage explains why a marked file was left alone.
 const lastCopyMessage = "no other copy would remain"
@@ -65,16 +62,4 @@ func protectLastCopies(groups []*Group) int {
 		skipped++
 	}
 	return skipped
-}
-
-// withSkipNote appends the skipped-group count to an action's result text.
-func withSkipNote(result string, skipped int) string {
-	if skipped == 0 {
-		return result
-	}
-	note := fmt.Sprintf("Skipped %d group(s) where %s.", skipped, lastCopyMessage)
-	if result == "" || result == "No files were deleted." || result == "No files were converted." {
-		return note
-	}
-	return result + " " + note
 }

@@ -26,56 +26,15 @@ func markBoxRect(row rl.Rectangle) rl.Rectangle {
 
 // markColumnHit reports whether a click offsetX pixels into a row lands on
 // that row's check box.
-func markColumnHit(typ nodeType, offsetX float32) bool {
-	if typ == nodeGroup {
+func markColumnHit(isGroup bool, offsetX float32) bool {
+	if isGroup {
 		return offsetX >= markBoxOffset-markHitSlack && offsetX <= groupMarkColumnTo
 	}
 	return offsetX <= fileMarkColumnTo
 }
 
-// toggleMarkAtCursor toggles the row under the cursor. A group row then moves
-// on to the next group, so groups can be decided one after another.
-func (a *app) toggleMarkAtCursor() {
-	node := a.currentNode()
-	if node == nil {
-		return
-	}
-	if node.typ == nodeFile {
-		a.toggleCurrentFileMark()
-		return
-	}
-	if a.toggleCurrentGroupMarks() {
-		a.moveToNextGroup()
-	}
-}
-
-// toggleCurrentGroupMarks switches the group under the cursor between
-// keeping every copy and keeping one, and reports whether anything changed.
-func (a *app) toggleCurrentGroupMarks() bool {
-	node := a.currentNode()
-	if node == nil || node.typ != nodeGroup {
-		return false
-	}
-	if !dupview.ToggleGroup(a.results.Groups[node.group]) {
-		return false
-	}
-	a.results.Result = ""
-	return true
-}
-
-// moveToNextGroup moves the cursor to the next group row, if there is one.
-func (a *app) moveToNextGroup() {
-	for i := a.cursor + 1; i < len(a.visible); i++ {
-		if a.visible[i].typ == nodeGroup {
-			a.cursor = i
-			a.adjustScroll()
-			return
-		}
-	}
-}
-
 // markDuplicates marks every copy except one in each group.
 func (a *app) markDuplicates() {
-	dupview.MarkDuplicates(a.results.Groups)
-	a.results.Result = ""
+	dupview.MarkDuplicates(a.list.Groups)
+	a.list.Result = ""
 }

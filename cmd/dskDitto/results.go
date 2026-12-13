@@ -12,10 +12,10 @@ import (
 )
 
 func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgorithm) error {
-	keepCount := opts.keep
-	// Write backup manifest before any batch-mode action. In interactive mode
-	// the manifest is written lazily by the TUI/GUI via applyOptions.BackupPath.
-	if opts.backupFile != "" && (keepCount > 0 || opts.timeOnly || opts.textOutput || opts.showBullets || opts.csvOut != "" || opts.jsonOut != "") {
+	// Report-only modes write the whole backup manifest up front. --remove
+	// and the TUI/GUI add entries for just the files they change, through
+	// applyOptions.BackupPath, once they know which copy each group keeps.
+	if opts.backupFile != "" && (opts.timeOnly || opts.textOutput || opts.showBullets || opts.csvOut != "" || opts.jsonOut != "") {
 		if err := writeBackupManifest(dMap, hashAlgo, opts.backupFile); err != nil {
 			return err
 		}
@@ -28,24 +28,8 @@ func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgor
 	}
 
 	switch {
-	case keepCount > 0 && opts.linkMode:
-		linkedPaths, linkErr := dMap.LinkDuplicates(keepCount)
-		fmt.Fprintf(os.Stderr, "Converted %d duplicate files to symlinks, kept %d real file(s) per group.\n", len(linkedPaths), keepCount)
-		if linkErr != nil {
-			return fmt.Errorf("linking completed with errors: %w", linkErr)
-		}
-	case keepCount > 0 && opts.reflinkMode:
-		reflinkedPaths, reflinkErr := dMap.ReflinkDuplicates(keepCount)
-		fmt.Fprintf(os.Stderr, "Converted %d duplicate files to reflinks, kept %d real file(s) per group.\n", len(reflinkedPaths), keepCount)
-		if reflinkErr != nil {
-			return fmt.Errorf("reflinking completed with errors: %w", reflinkErr)
-		}
-	case keepCount > 0:
-		removedPaths, removeErr := dMap.RemoveDuplicates(keepCount)
-		fmt.Fprintf(os.Stderr, "Removed %d duplicate files, kept %d per group.\n", len(removedPaths), keepCount)
-		if removeErr != nil {
-			return fmt.Errorf("removal completed with errors: %w", removeErr)
-		}
+	case opts.keep > 0:
+		return applyKeep(dMap, opts, applyOptions)
 	case opts.csvOut != "":
 		infoMsg.Printf("Writing CSV to %s...\n", opts.csvOut)
 		if err := dMap.WriteCSV(opts.csvOut); err != nil {
@@ -61,9 +45,11 @@ func processResults(dMap *dmap.Dmap, opts commandOptions, hashAlgo dfs.HashAlgor
 	case opts.timeOnly:
 		// scan-only benchmark mode; elapsed time already printed above
 	case opts.textOutput:
-		dMap.PrintDmap()
+		if err := writeTextResults(os.Stdout, dMap.Groups()); err != nil {
+			return err
+		}
 	case opts.showBullets:
-		if err := dMap.ShowResultsBullet(); err != nil {
+		if err := writeBulletResults(os.Stdout, dMap.Groups()); err != nil {
 			return err
 		}
 	case opts.gui:

@@ -546,12 +546,8 @@ func TestManifestRemoveRestoreRoundTrip(t *testing.T) {
 		t.Fatalf("Write manifest: %v", err)
 	}
 
-	removed, err := dm.RemoveDuplicates(1)
-	if err != nil {
-		t.Fatalf("RemoveDuplicates: %v", err)
-	}
-	if len(removed) != 1 {
-		t.Fatalf("expected one removed duplicate, got %d", len(removed))
+	if err := os.Remove(dup); err != nil {
+		t.Fatalf("remove duplicate: %v", err)
 	}
 	if _, statErr := os.Stat(dup); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected duplicate to be removed before restore, stat err: %v", statErr)

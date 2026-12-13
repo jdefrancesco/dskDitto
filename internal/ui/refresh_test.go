@@ -44,11 +44,16 @@ func runRefresh(t *testing.T, m *model, cmd tea.Cmd) {
 func TestRefreshKeyDropsFilesThatNoLongerExist(t *testing.T) {
 	dir := t.TempDir()
 	paths := writeFiles(t, dir, "a1", "a2", "a3", "b1", "b2")
-	m := &model{mode: modeTree, minDuplicates: 2, groups: []*dupview.Group{
-		groupFor(1, paths[0], paths[1], paths[2]),
-		groupFor(2, paths[3], paths[4]),
-	}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{
+		mode: modeTree,
+	}, dupview.Model{
+		MinDuplicates: 2,
+		Groups: []*dupview.Group{
+			groupFor(1, paths[0], paths[1], paths[2]),
+			groupFor(2, paths[3], paths[4]),
+		},
+	})
+	m.list.Rebuild()
 	for _, gone := range []string{paths[2], paths[4]} {
 		if err := os.Remove(gone); err != nil {
 			t.Fatalf("remove: %v", err)
@@ -58,11 +63,11 @@ func TestRefreshKeyDropsFilesThatNoLongerExist(t *testing.T) {
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
 	runRefresh(t, m, cmd)
 
-	if len(m.groups) != 1 || len(m.groups[0].Files) != 2 {
-		t.Fatalf("expected one group with two files, got %d groups", len(m.groups))
+	if len(m.list.Groups) != 1 || len(m.list.Groups[0].Files) != 2 {
+		t.Fatalf("expected one group with two files, got %d groups", len(m.list.Groups))
 	}
-	if want := "2 files no longer exist; removed 1 group."; m.deleteResult != want {
-		t.Fatalf("result = %q, want %q", m.deleteResult, want)
+	if want := "2 files no longer exist; removed 1 group."; m.list.Result != want {
+		t.Fatalf("result = %q, want %q", m.list.Result, want)
 	}
 	if m.refreshing {
 		t.Fatalf("expected the refresh to be finished")
@@ -71,33 +76,33 @@ func TestRefreshKeyDropsFilesThatNoLongerExist(t *testing.T) {
 
 func TestRefreshKeyReportsWhenNothingChanged(t *testing.T) {
 	paths := writeFiles(t, t.TempDir(), "a1", "a2")
-	m := &model{mode: modeTree, groups: []*dupview.Group{groupFor(1, paths...)}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{mode: modeTree}, dupview.Model{Groups: []*dupview.Group{groupFor(1, paths...)}})
+	m.list.Rebuild()
 
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
 	runRefresh(t, m, cmd)
 
-	if m.deleteResult != "All listed files still exist." {
-		t.Fatalf("result = %q", m.deleteResult)
+	if m.list.Result != "All listed files still exist." {
+		t.Fatalf("result = %q", m.list.Result)
 	}
 }
 
 func TestFocusRefreshIsQuietWhenNothingChanged(t *testing.T) {
 	paths := writeFiles(t, t.TempDir(), "a1", "a2")
-	m := &model{mode: modeTree, deleteResult: "Deleted 1 file.", groups: []*dupview.Group{groupFor(1, paths...)}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{mode: modeTree}, dupview.Model{Result: "Deleted 1 file.", Groups: []*dupview.Group{groupFor(1, paths...)}})
+	m.list.Rebuild()
 
 	_, cmd := m.Update(tea.FocusMsg{})
 	runRefresh(t, m, cmd)
 
-	if m.deleteResult != "Deleted 1 file." {
-		t.Fatalf("expected the previous result to stay, got %q", m.deleteResult)
+	if m.list.Result != "Deleted 1 file." {
+		t.Fatalf("expected the previous result to stay, got %q", m.list.Result)
 	}
 }
 
 func TestRefreshIsNotStartedTwice(t *testing.T) {
-	m := &model{mode: modeTree, refreshing: true, groups: []*dupview.Group{groupFor(1, "/a", "/b")}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{mode: modeTree, refreshing: true}, dupview.Model{Groups: []*dupview.Group{groupFor(1, "/a", "/b")}})
+	m.list.Rebuild()
 
 	if _, cmd := m.Update(tea.FocusMsg{}); cmd != nil {
 		t.Fatalf("expected no second refresh while one is running")
@@ -105,7 +110,7 @@ func TestRefreshIsNotStartedTwice(t *testing.T) {
 }
 
 func TestFocusDoesNotRefreshDuringConfirmation(t *testing.T) {
-	m := &model{mode: modeConfirm, groups: []*dupview.Group{groupFor(1, "/a", "/b")}}
+	m := listed(&model{mode: modeConfirm}, dupview.Model{Groups: []*dupview.Group{groupFor(1, "/a", "/b")}})
 
 	if _, cmd := m.Update(tea.FocusMsg{}); cmd != nil {
 		t.Fatalf("expected no refresh while the confirmation prompt is open")
@@ -115,12 +120,16 @@ func TestFocusDoesNotRefreshDuringConfirmation(t *testing.T) {
 func TestRefreshKeepsTheCursorOnTheSameFile(t *testing.T) {
 	dir := t.TempDir()
 	paths := writeFiles(t, dir, "a1", "a2", "b1", "b2")
-	m := &model{mode: modeTree, groups: []*dupview.Group{
-		groupFor(1, paths[0], paths[1]),
-		groupFor(2, paths[2], paths[3]),
-	}}
-	m.rebuildVisibleNodes()
-	m.cursor = 5 // b2: [group 1, a1, a2, group 2, b1, b2]
+	m := listed(&model{
+		mode: modeTree,
+	}, dupview.Model{
+		Groups: []*dupview.Group{
+			groupFor(1, paths[0], paths[1]),
+			groupFor(2, paths[2], paths[3]),
+		},
+	})
+	m.list.Rebuild()
+	m.list.Cursor = 5 // b2: [group 1, a1, a2, group 2, b1, b2]
 	if err := os.Remove(paths[0]); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
@@ -128,21 +137,25 @@ func TestRefreshKeepsTheCursorOnTheSameFile(t *testing.T) {
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
 	runRefresh(t, m, cmd)
 
-	node := m.currentNode()
-	if node == nil || node.typ != nodeFile || m.groups[node.group].Files[node.file].Path != paths[3] {
-		t.Fatalf("expected the cursor to stay on %s, cursor=%d visible=%v", paths[3], m.cursor, m.visible)
+	row, ok := m.list.Current()
+	if !ok || row.IsGroup() || m.list.Groups[row.Group].Files[row.File].Path != paths[3] {
+		t.Fatalf("expected the cursor to stay on %s, cursor=%d visible=%v", paths[3], m.list.Cursor, m.list.Rows)
 	}
 }
 
 func TestRefreshKeepsTheCursorOnTheSameGroup(t *testing.T) {
 	dir := t.TempDir()
 	paths := writeFiles(t, dir, "a1", "a2", "b1", "b2")
-	m := &model{mode: modeTree, groups: []*dupview.Group{
-		groupFor(1, paths[0], paths[1]),
-		groupFor(2, paths[2], paths[3]),
-	}}
-	m.rebuildVisibleNodes()
-	m.cursor = 3 // group 2
+	m := listed(&model{
+		mode: modeTree,
+	}, dupview.Model{
+		Groups: []*dupview.Group{
+			groupFor(1, paths[0], paths[1]),
+			groupFor(2, paths[2], paths[3]),
+		},
+	})
+	m.list.Rebuild()
+	m.list.Cursor = 3 // group 2
 	if err := os.Remove(paths[0]); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
@@ -150,8 +163,8 @@ func TestRefreshKeepsTheCursorOnTheSameGroup(t *testing.T) {
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
 	runRefresh(t, m, cmd)
 
-	if m.cursor != 0 || m.currentNode().typ != nodeGroup {
-		t.Fatalf("expected the cursor on the remaining group row, got %d", m.cursor)
+	if row, _ := m.list.Current(); m.list.Cursor != 0 || !row.IsGroup() {
+		t.Fatalf("expected the cursor on the remaining group row, got %d", m.list.Cursor)
 	}
 }
 
@@ -162,10 +175,10 @@ func TestClosingHelpAfterARefreshKeepsTheCursorOnScreen(t *testing.T) {
 		paths := writeFiles(t, dir, string(rune('a'+i))+"1", string(rune('a'+i))+"2")
 		groups = append(groups, groupFor(byte(i+1), paths...))
 	}
-	m := &model{mode: modeTree, height: 5, groups: groups}
-	m.rebuildVisibleNodes()
-	m.cursor = len(m.visible) - 1
-	m.adjustScroll()
+	m := listed(&model{mode: modeTree, height: 5}, dupview.Model{Groups: groups})
+	m.list.Rebuild()
+	m.list.Cursor = len(m.list.Rows) - 1
+	m.list.KeepCursorVisible()
 	if err := os.Remove(groups[0].Files[0].Path); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
@@ -175,14 +188,14 @@ func TestClosingHelpAfterARefreshKeepsTheCursorOnScreen(t *testing.T) {
 	runRefresh(t, m, cmd)
 	pressKey(m, "?")
 
-	if m.cursor < m.scroll || m.cursor >= m.scroll+m.listAreaHeight() {
-		t.Fatalf("cursor %d is off screen (scroll %d, height %d)", m.cursor, m.scroll, m.listAreaHeight())
+	if m.list.Cursor < m.list.Scroll || m.list.Cursor >= m.list.Scroll+m.listAreaHeight() {
+		t.Fatalf("cursor %d is off screen (scroll %d, height %d)", m.list.Cursor, m.list.Scroll, m.listAreaHeight())
 	}
 }
 
 func TestFocusWhileHelpIsOpenRefreshesWhenItCloses(t *testing.T) {
-	m := &model{mode: modeHelp, groups: []*dupview.Group{groupFor(1, "/a", "/b")}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{mode: modeHelp}, dupview.Model{Groups: []*dupview.Group{groupFor(1, "/a", "/b")}})
+	m.list.Rebuild()
 
 	if _, cmd := m.Update(tea.FocusMsg{}); cmd != nil {
 		t.Fatalf("expected no refresh while the help is open")
@@ -193,32 +206,36 @@ func TestFocusWhileHelpIsOpenRefreshesWhenItCloses(t *testing.T) {
 }
 
 func TestFocusRefreshKeepsTheListWhenEveryFileIsMissing(t *testing.T) {
-	m := &model{mode: modeTree, groups: []*dupview.Group{groupFor(1, "/nowhere/a", "/nowhere/b")}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{mode: modeTree}, dupview.Model{Groups: []*dupview.Group{groupFor(1, "/nowhere/a", "/nowhere/b")}})
+	m.list.Rebuild()
 
 	_, cmd := m.Update(tea.FocusMsg{})
 	runRefresh(t, m, cmd)
 
-	if len(m.groups) != 1 {
+	if len(m.list.Groups) != 1 {
 		t.Fatalf("expected the list to be kept")
 	}
-	if m.deleteResult != dupview.UnreachableMessage {
-		t.Fatalf("result = %q", m.deleteResult)
+	if m.list.Result != dupview.UnreachableMessage {
+		t.Fatalf("result = %q", m.list.Result)
 	}
 }
 
 func TestMarkKeyOnASimilarFilesGroupExplainsWhyNothingChanged(t *testing.T) {
-	m := &model{mode: modeTree, groups: []*dupview.Group{
-		{MatchInfo: dmap.MatchInfo{Type: dmap.MatchFuzzy}, Expanded: true, Files: []*dupview.FileEntry{{Path: "/a"}, {Path: "/b"}}},
-	}}
-	m.rebuildVisibleNodes()
+	m := listed(&model{
+		mode: modeTree,
+	}, dupview.Model{
+		Groups: []*dupview.Group{
+			{MatchInfo: dmap.MatchInfo{Type: dmap.MatchFuzzy}, Expanded: true, Files: []*dupview.FileEntry{{Path: "/a"}, {Path: "/b"}}},
+		},
+	})
+	m.list.Rebuild()
 
 	pressKey(m, "m")
 
-	if m.deleteResult != similarGroupNote {
-		t.Fatalf("result = %q, want %q", m.deleteResult, similarGroupNote)
+	if m.list.Result != dupview.SimilarGroupNote {
+		t.Fatalf("result = %q, want %q", m.list.Result, dupview.SimilarGroupNote)
 	}
-	if m.cursor != 0 {
-		t.Fatalf("cursor = %d, want it to stay on the group", m.cursor)
+	if m.list.Cursor != 0 {
+		t.Fatalf("cursor = %d, want it to stay on the group", m.list.Cursor)
 	}
 }

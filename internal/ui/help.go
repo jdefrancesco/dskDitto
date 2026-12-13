@@ -98,8 +98,8 @@ func (m *model) statusLine(width int) string {
 	label := "marked: "
 	count := strconv.Itoa(m.countMarked())
 	tail, tailStyle := statusHints, footerStyle
-	if m.deleteResult != "" {
-		tail, tailStyle = m.deleteResult, resultStyle
+	if m.list.Result != "" {
+		tail, tailStyle = m.list.Result, resultStyle
 	}
 
 	line := footerStyle.Render(label) + markedStyle.Render(count)

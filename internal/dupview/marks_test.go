@@ -205,3 +205,28 @@ func TestUnmarkAllClearsEveryMark(t *testing.T) {
 		t.Fatalf("marked = %d, want 0", got)
 	}
 }
+
+func TestMarkAllButFirst(t *testing.T) {
+	tests := []struct {
+		name    string
+		initial []bool
+		keep    uint
+		want    []bool
+	}{
+		{name: "keep one of three", initial: []bool{false, false, false}, keep: 1, want: []bool{false, true, true}},
+		{name: "keep two of three", initial: []bool{false, false, false}, keep: 2, want: []bool{false, false, true}},
+		{name: "keep every copy", initial: []bool{false, false, false}, keep: 3, want: []bool{false, false, false}},
+		{name: "keep more than exist", initial: []bool{false, false}, keep: 5, want: []bool{false, false}},
+		{name: "earlier marks are replaced", initial: []bool{true, false, true}, keep: 1, want: []bool{false, true, true}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			group := groupOf(dmap.MatchInfo{}, tc.initial)
+
+			MarkAllButFirst([]*Group{group, nil}, tc.keep)
+
+			assertMarks(t, group, tc.want)
+		})
+	}
+}

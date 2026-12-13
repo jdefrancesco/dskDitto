@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/jdefrancesco/dskDitto/internal/dfs"
@@ -185,25 +186,25 @@ func AppendUnique(path string, entries []Entry) error {
 	return Write(path, MergeEntriesByRestorePath(existing, entries))
 }
 
+// MergeEntriesByRestorePath combines two lists of entries into one entry per
+// restore path. A later entry replaces an earlier one for the same path: it
+// records the latest change, so the copy it restores from is the one that
+// was kept then. Entries without a restore path are dropped.
 func MergeEntriesByRestorePath(existing, incoming []Entry) []Entry {
-	merged := make([]Entry, 0, len(existing)+len(incoming))
-	seen := make(map[string]struct{}, len(existing)+len(incoming))
-
-	appendUnique := func(entries []Entry) {
-		for _, entry := range entries {
-			if entry.RestorePath == "" {
-				continue
-			}
-			if _, ok := seen[entry.RestorePath]; ok {
-				continue
-			}
-			seen[entry.RestorePath] = struct{}{}
-			merged = append(merged, entry)
+	all := slices.Concat(existing, incoming)
+	last := make(map[string]int, len(all))
+	for i, entry := range all {
+		if entry.RestorePath != "" {
+			last[entry.RestorePath] = i
 		}
 	}
 
-	appendUnique(existing)
-	appendUnique(incoming)
+	merged := make([]Entry, 0, len(last))
+	for i, entry := range all {
+		if entry.RestorePath != "" && last[entry.RestorePath] == i {
+			merged = append(merged, entry)
+		}
+	}
 	return merged
 }
 

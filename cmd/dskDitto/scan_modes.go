@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/jdefrancesco/dskDitto/internal/dmap"
 	"github.com/jdefrancesco/dskDitto/internal/dwalk"
-	"github.com/jdefrancesco/dskDitto/pkg/utils"
 )
 
 func addNameOnlyGroups(dMap *dmap.Dmap, nameGroups map[string][]dwalk.FileCandidate, minDups uint) (uint, uint) {
@@ -119,12 +117,5 @@ func resolveMaxFileSize(allSizes bool, maxSizeValue string) (int64, error) {
 		return dwalk.MAX_FILE_SIZE, nil
 	}
 
-	value, err := utils.ParseSize(maxSizeValue)
-	if err != nil {
-		return 0, fmt.Errorf("invalid value for --max-size: %v", err)
-	}
-	if value > uint64(math.MaxInt64) {
-		return 0, fmt.Errorf("--max-size %s exceeds supported file size limit (%d bytes)", maxSizeValue, int64(math.MaxInt64))
-	}
-	return int64(value), nil // #nosec G115 -- bounds checked above
+	return parseSizeFlag("max-size", maxSizeValue)
 }

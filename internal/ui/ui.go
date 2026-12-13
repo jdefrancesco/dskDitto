@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -68,76 +67,25 @@ const (
 	modeHelp
 )
 
-type nodeType int
-
-const (
-	nodeGroup nodeType = iota
-	nodeFile
-)
-
-const (
-	fileStatusPending   = dupview.FileStatusPending
-	fileStatusDeleted   = dupview.FileStatusDeleted
-	fileStatusLinked    = dupview.FileStatusLinked
-	fileStatusReflinked = dupview.FileStatusReflinked
-	fileStatusError     = dupview.FileStatusError
-	fileStatusSkipped   = dupview.FileStatusSkipped
-)
-
-type confirmAction = dupview.Action
-
-const (
-	confirmDelete  = dupview.ActionDelete
-	confirmLink    = dupview.ActionLink
-	confirmReflink = dupview.ActionReflink
-)
-
-type fileEntry = dupview.FileEntry
-
-type sortMode = dupview.SortMode
-
-const (
-	sortByTotalSize = dupview.SortByTotalSize
-	sortByCount     = dupview.SortByCount
-	sortByPath      = sortMode(dupview.SortModeCount)
-)
-
-const sortModeCount = dupview.SortModeCount + 1
-
-type duplicateGroup = dupview.Group
-
-type nodeRef struct {
-	// typ tracks the classification of the current node within the UI layer.
-	typ   nodeType
-	group int
-	file  int
-}
-
 // model struct for Bubble Tea. This core structure
 // holds bulk of what is needed to render TUI.
 // See Bubble Tea github page for tutorial.
 type model struct {
-	groups        []*duplicateGroup
-	sortMode      sortMode
-	visible       []nodeRef
-	cursor        int
-	scroll        int
-	minDuplicates uint
+	// list holds the groups, the rows on show, the cursor and the result
+	// line; the GUI shares the same code.
+	list *dupview.List
 
 	// double-click tracking
 	lastClickIdx int
 	lastClickAt  time.Time
-	// Sticky group info tracking: last group header cursor was on.
-	lastGroupIdx int
 
 	mode   viewMode
-	action confirmAction
+	action dupview.Action
 
 	confirmCode  string
 	confirmInput string
 	confirmError string
 
-	deleteResult string
 	applyOptions dupview.ApplyOptions
 
 	// refreshing is set while a background check for vanished files runs.
@@ -159,17 +107,8 @@ var _ tea.Model = (*model)(nil)
 // filtering out groups below the minimum duplicate threshold, preparing file entries, and
 // rebuilding the visible UI nodes before returning the result.
 func newModel(dMap *dmap.Dmap, viewOptions dupview.Options, applyOptions dupview.ApplyOptions) *model {
-	shared := dupview.New(dMap, viewOptions)
-	m := &model{
-		mode:          modeTree,
-		groups:        shared.Groups,
-		sortMode:      shared.SortMode,
-		minDuplicates: shared.MinDuplicates,
-		lastGroupIdx:  -1,
-		applyOptions:  applyOptions,
-	}
-
-	m.rebuildVisibleNodes()
+	m := &model{mode: modeTree, applyOptions: applyOptions}
+	m.list = dupview.NewList(dupview.New(dMap, viewOptions), m.listAreaHeight)
 	return m
 }
 
@@ -198,7 +137,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.adjustScroll()
+		m.list.KeepCursorVisible()
 
 	// Coming back to the terminal is when files may have been removed
 	// elsewhere, so re-check the list.
@@ -246,28 +185,28 @@ func (m *model) handleTreeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Move cursor up with arrow and vim like binding
 	case "up", "k":
-		m.moveCursor(-1)
+		m.list.Move(-1)
 
 	case "down", "j":
-		m.moveCursor(1)
+		m.list.Move(1)
 
 	case "left", "h":
-		m.collapseCurrentGroup()
+		m.list.CollapseCurrentGroup()
 
 	case "right", "l":
-		m.expandCurrentGroup()
+		m.list.ExpandCurrentGroup()
 
 	case "c", "C":
-		m.setAllGroupsExpanded(false)
+		m.list.SetAllExpanded(false)
 
 	case "o", "O":
-		m.setAllGroupsExpanded(true)
+		m.list.SetAllExpanded(true)
 
 	case "pgup":
-		m.pageMove(-1)
+		m.list.Page(-1)
 
 	case "pgdown", "pgdn":
-		m.pageMove(1)
+		m.list.Page(1)
 
 	case "ctrl+u":
 		m.halfPageMove(-1)
@@ -288,43 +227,43 @@ func (m *model) handleTreeKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeHelp
 
 	case "enter":
-		m.toggleCurrentGroup()
+		m.list.ToggleCurrentGroup()
 
 	// m and space bar mark the row under the cursor, then step forward so a
 	// run of files or groups can be marked with repeated presses.
 	case "m", " ":
-		m.toggleMarkAtCursor()
+		m.list.ToggleMarkAndAdvance()
 
 	case "d":
-		m.startConfirmationPrompt(confirmDelete)
+		m.startConfirmationPrompt(dupview.ActionDelete)
 
 	case "L":
-		m.startConfirmationPrompt(confirmLink)
+		m.startConfirmationPrompt(dupview.ActionLink)
 
 	case "R":
-		m.startConfirmationPrompt(confirmReflink)
+		m.startConfirmationPrompt(dupview.ActionReflink)
 
 	case "1":
-		m.setSortMode(sortByTotalSize)
+		m.list.SetSortMode(dupview.SortByTotalSize)
 
 	case "2":
-		m.setSortMode(sortByCount)
+		m.list.SetSortMode(dupview.SortByCount)
 
 	case "3":
-		m.setSortMode(sortByPath)
+		m.list.SetSortMode(dupview.SortByPath)
 
 	case "s", "S":
-		m.cycleSortMode()
+		m.list.CycleSortMode()
 	}
 
 	// Also catch PageUp/PageDown by key type for wider terminal support.
 	switch msg.Type {
 
 	case tea.KeyPgUp:
-		m.pageMove(-1)
+		m.list.Page(-1)
 
 	case tea.KeyPgDown:
-		m.pageMove(1)
+		m.list.Page(1)
 	}
 
 	return m, nil
@@ -344,35 +283,33 @@ func (m *model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		switch msg.Button {
 		case tea.MouseButtonWheelUp:
 			// Scroll up a few lines per tick.
-			m.moveCursor(-3)
+			m.list.Move(-3)
 			return m, nil
 		case tea.MouseButtonWheelDown:
-			m.moveCursor(3)
+			m.list.Move(3)
 			return m, nil
 		case tea.MouseButtonLeft:
 			// Map Y position to list row; the list starts on the first line.
 			row := msg.Y
 			if row >= 0 && row < m.listAreaHeight() {
-				idx := m.scroll + row
-				if idx >= 0 && idx < len(m.visible) {
+				idx := m.list.Scroll + row
+				if idx >= 0 && idx < len(m.list.Rows) {
 					// Detect double-click on the same row within a short threshold
 					const dbl = 350 * time.Millisecond
 					now := time.Now()
 					if idx == m.lastClickIdx && now.Sub(m.lastClickAt) <= dbl {
 						// Double-click: toggle group if clicking on a group header
-						ref := m.visible[idx]
-						if ref.typ == nodeGroup {
+						if m.list.Rows[idx].IsGroup() {
 							// Keep cursor on the group and toggle expansion
-							m.cursor = idx
-							m.toggleCurrentGroup()
+							m.list.MoveTo(idx)
+							m.list.ToggleCurrentGroup()
 						}
 						// Reset to avoid repeated toggles on subsequent events
 						m.lastClickIdx = -1
 						m.lastClickAt = time.Time{}
 					} else {
 						// Single click: move cursor and record for potential double-click
-						m.cursor = idx
-						m.adjustScroll()
+						m.list.MoveTo(idx)
 						m.lastClickIdx = idx
 						m.lastClickAt = now
 					}
@@ -413,7 +350,7 @@ func (m *model) handleConfirmKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		for _, r := range msg.Runes {
-			if isAlphaNumeric(r) {
+			if dupview.IsAlphaNumeric(r) {
 				m.confirmInput += string(r)
 			}
 		}
@@ -428,14 +365,14 @@ func (m *model) renderTreeView() string {
 	listHeight := m.listAreaHeight()
 	lines := make([]string, 0, listHeight+statusLineCount)
 
-	if len(m.visible) == 0 {
+	if len(m.list.Rows) == 0 {
 		lines = append(lines, emptyStateStyle.Render("No duplicate groups found. Press q to exit."))
 	} else {
 		// Render only the portion of the list that fits in the viewport.
-		start := max(m.scroll, 0)
-		end := min(start+listHeight, len(m.visible))
+		start := max(m.list.Scroll, 0)
+		end := min(start+listHeight, len(m.list.Rows))
 		for i := start; i < end; i++ {
-			lines = append(lines, m.renderNodeLine(m.visible[i], i == m.cursor))
+			lines = append(lines, m.renderNodeLine(m.list.Rows[i], i == m.list.Cursor))
 		}
 	}
 	// Pad the list so the status line stays on the bottom line.
@@ -455,10 +392,10 @@ func (m *model) renderConfirmView() string {
 	title := "Confirm Deletion"
 	verb := "delete"
 	switch m.action {
-	case confirmLink:
+	case dupview.ActionLink:
 		title = "Confirm Symlink Conversion"
 		verb = "convert to symlinks"
-	case confirmReflink:
+	case dupview.ActionReflink:
 		title = "Confirm Reflink Conversion"
 		verb = "convert to reflinks (copy-on-write clones)"
 	}
@@ -480,206 +417,31 @@ func (m *model) renderConfirmView() string {
 	return lipgloss.Place(renderWidth, lipgloss.Height(panel), lipgloss.Center, lipgloss.Center, panel)
 }
 
-// moveCursor moves the indicator on the left of the listed items.
-func (m *model) moveCursor(delta int) {
-	if len(m.visible) == 0 {
-		m.cursor = 0
-		return
-	}
-
-	m.cursor += delta
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
-	if m.cursor >= len(m.visible) {
-		m.cursor = len(m.visible) - 1
-	}
-	m.adjustScroll()
-}
-
-// pageMove moves the cursor up or down by one viewport height and adjusts scroll.
-func (m *model) pageMove(direction int) {
-	if len(m.visible) == 0 {
-		return
-	}
-	amount := max(m.listAreaHeight(), 1)
-	if direction < 0 {
-		m.cursor -= amount
-	} else {
-		m.cursor += amount
-	}
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
-	if m.cursor >= len(m.visible) {
-		m.cursor = len(m.visible) - 1
-	}
-	m.adjustScroll()
-}
-
 // halfPageMove moves the cursor by half the viewport height.
 // Ctrl+D/U will let the user navigate by half page up or down.
 func (m *model) halfPageMove(direction int) {
-	if len(m.visible) == 0 {
-		return
-	}
-	amount := max(m.listAreaHeight()/2, 1)
+	amount := max(m.list.PageRows()/2, 1)
 	if direction < 0 {
-		m.cursor -= amount
-	} else {
-		m.cursor += amount
+		amount = -amount
 	}
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
-	if m.cursor >= len(m.visible) {
-		m.cursor = len(m.visible) - 1
-	}
-	m.adjustScroll()
-}
-
-func (m *model) currentNode() *nodeRef {
-	if len(m.visible) == 0 || m.cursor < 0 || m.cursor >= len(m.visible) {
-		return nil
-	}
-	return &m.visible[m.cursor]
-}
-
-// collapseCurrentGroup collapses the currently selected group node,
-// ensuring its expanded state is false and refreshing the visible node list when needed.
-func (m *model) collapseCurrentGroup() {
-	node := m.currentNode()
-	if node == nil || node.typ != nodeGroup {
-		return
-	}
-	group := m.groups[node.group]
-	if group.Expanded {
-		group.Expanded = false
-		m.rebuildVisibleNodes()
-	}
-}
-
-// expandCurrentGroup marks the currently selected group as expanded.
-func (m *model) expandCurrentGroup() {
-	node := m.currentNode()
-	if node == nil || node.typ != nodeGroup {
-		return
-	}
-	group := m.groups[node.group]
-	if !group.Expanded {
-		group.Expanded = true
-		m.rebuildVisibleNodes()
-	}
-}
-
-// toggleCurrentGroup toggles between collapsed and expanded view.
-func (m *model) toggleCurrentGroup() {
-	node := m.currentNode()
-	if node == nil || node.typ != nodeGroup {
-		return
-	}
-	group := m.groups[node.group]
-	group.Expanded = !group.Expanded
-	m.rebuildVisibleNodes()
-}
-
-func (m *model) setAllGroupsExpanded(expanded bool) {
-	changed := false
-	for _, group := range m.groups {
-		if group.Expanded == expanded {
-			continue
-		}
-		group.Expanded = expanded
-		changed = true
-	}
-	if changed {
-		m.rebuildVisibleNodes()
-	}
-}
-
-// similarGroupNote explains why m does nothing on a group of similar files.
-const similarGroupNote = "Similar files are not interchangeable; mark them one at a time."
-
-// toggleMarkAtCursor toggles the row under the cursor. A file row moves on to
-// the next row; a group row moves on to the next group.
-func (m *model) toggleMarkAtCursor() {
-	node := m.currentNode()
-	if node == nil {
-		return
-	}
-	if node.typ == nodeGroup {
-		if m.toggleCurrentGroupMarks() {
-			m.moveToNextGroup()
-		}
-		return
-	}
-	if m.toggleCurrentFileMark() {
-		m.moveCursor(1)
-	}
-}
-
-// toggleCurrentGroupMarks switches the group under the cursor between
-// keeping every copy and keeping one, and reports whether anything changed.
-func (m *model) toggleCurrentGroupMarks() bool {
-	node := m.currentNode()
-	if node == nil || node.typ != nodeGroup {
-		return false
-	}
-	group := m.groups[node.group]
-	if !dupview.ToggleGroup(group) {
-		if group.MatchInfo.Type == dmap.MatchFuzzy {
-			m.deleteResult = similarGroupNote
-		}
-		return false
-	}
-	m.deleteResult = ""
-	return true
-}
-
-// moveToNextGroup moves the cursor to the next group row, if there is one.
-func (m *model) moveToNextGroup() {
-	for i := m.cursor + 1; i < len(m.visible); i++ {
-		if m.visible[i].typ == nodeGroup {
-			m.cursor = i
-			m.adjustScroll()
-			return
-		}
-	}
-}
-
-// toggleCurrentFileMark flips the mark on the file under the cursor and reports
-// whether anything changed. Group rows and deleted files are left alone.
-func (m *model) toggleCurrentFileMark() bool {
-	node := m.currentNode()
-	if node == nil || node.typ != nodeFile {
-		return false
-	}
-
-	entry := m.groups[node.group].Files[node.file]
-	if entry.Status == fileStatusDeleted {
-		return false
-	}
-
-	entry.Marked = !entry.Marked
-	m.deleteResult = ""
-	return true
+	m.list.Move(amount)
 }
 
 // markAllFiles marks every copy except one in each group.
 func (m *model) markAllFiles() {
-	dupview.MarkDuplicates(m.groups)
-	m.deleteResult = ""
+	dupview.MarkDuplicates(m.list.Groups)
+	m.list.Result = ""
 }
 
 // unmarkAllFiles clears the marked flag for every file.
 func (m *model) unmarkAllFiles() {
-	dupview.UnmarkAll(m.groups)
-	m.deleteResult = ""
+	dupview.UnmarkAll(m.list.Groups)
+	m.list.Result = ""
 }
 
 // startConfirmationPrompt is modal window to tell user what is about to happen
 // and asking them to confirm moving forward with file removal
-func (m *model) startConfirmationPrompt(action confirmAction) {
+func (m *model) startConfirmationPrompt(action dupview.Action) {
 	if m.countMarked() == 0 {
 		return
 	}
@@ -688,98 +450,35 @@ func (m *model) startConfirmationPrompt(action confirmAction) {
 		m.processConfirmedAction()
 		return
 	}
-	m.confirmCode = GenConfirmationCode()
+	m.confirmCode = dupview.GenConfirmationCode()
 	m.confirmInput = ""
 	m.confirmError = ""
-	m.deleteResult = ""
+	m.list.Result = ""
 	m.mode = modeConfirm
 }
 
+// processConfirmedAction deletes, links or reflinks the marked files and
+// shows what happened.
 func (m *model) processConfirmedAction() {
-	switch m.action {
-	case confirmLink:
-		m.processLinking()
-	case confirmReflink:
-		m.processReflink()
-	default:
-		m.processDeletion()
-	}
-}
-
-// processDeletion actually removes the duplicate files.
-// TODO: Factor out logic that removes file.
-func (m *model) processDeletion() {
 	m.mode = modeTree
 	m.confirmInput = ""
 	m.confirmError = ""
-	result, err := dupview.ApplyMarked(m.groups, dupview.ActionDelete, m.applyOptions)
+	result, err := dupview.ApplyMarked(m.list.Groups, m.action, m.applyOptions)
 	if err != nil {
-		m.deleteResult = err.Error()
+		m.list.Result = err.Error()
 		return
 	}
-	m.deleteResult = result
-}
-
-func (m *model) processLinking() {
-	m.mode = modeTree
-	m.confirmInput = ""
-	m.confirmError = ""
-	result, err := dupview.ApplyMarked(m.groups, dupview.ActionLink, m.applyOptions)
-	if err != nil {
-		m.deleteResult = err.Error()
-		return
-	}
-	m.deleteResult = result
-}
-
-func (m *model) processReflink() {
-	m.mode = modeTree
-	m.confirmInput = ""
-	m.confirmError = ""
-	result, err := dupview.ApplyMarked(m.groups, dupview.ActionReflink, m.applyOptions)
-	if err != nil {
-		m.deleteResult = err.Error()
-		return
-	}
-	m.deleteResult = result
+	m.list.Result = result.Summary()
 }
 
 func (m *model) countMarked() int {
-	return dupview.CountMarked(m.groups)
-}
-
-// rebuildVisibleNodes regenerates the flattened list of UI nodes currently selected.
-// It also clamps the cursor/scroll state to valid bounds and ensures the cursor
-// always remains visible.
-func (m *model) rebuildVisibleNodes() {
-	m.visible = m.visible[:0]
-	for gi, group := range m.groups {
-		m.visible = append(m.visible, nodeRef{typ: nodeGroup, group: gi})
-		if group.Expanded {
-			for fi := range group.Files {
-				m.visible = append(m.visible, nodeRef{typ: nodeFile, group: gi, file: fi})
-			}
-		}
-	}
-	if len(m.visible) == 0 {
-		m.cursor = 0
-		m.scroll = 0
-		m.lastGroupIdx = -1
-		return
-	}
-	if m.cursor >= len(m.visible) {
-		m.cursor = len(m.visible) - 1
-	}
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
-	m.adjustScroll()
+	return dupview.CountMarked(m.list.Groups)
 }
 
 // renderNodeLine renders the visual line for the provided node reference, applying the appropriate
 // cursor state, group or file styling, truncation, and status formatting based on the available width
 // and whether the node is currently selected.
-func (m *model) renderNodeLine(ref nodeRef, selected bool) string {
+func (m *model) renderNodeLine(row dupview.Row, selected bool) string {
 	cursor := cursorInactiveStyle.Render("  ")
 	if selected {
 		cursor = cursorActiveStyle.Render("▸ ")
@@ -788,9 +487,8 @@ func (m *model) renderNodeLine(ref nodeRef, selected bool) string {
 	var content string
 	width := m.effectiveWidth()
 	avail := width - lipgloss.Width(cursor)
-	switch ref.typ {
-	case nodeGroup:
-		group := m.groups[ref.group]
+	if row.IsGroup() {
+		group := m.list.Groups[row.Group]
 		indicator := groupCollapsedStyle.Render("▸")
 		if group.Expanded {
 			indicator = groupStyle.Render("▾")
@@ -805,9 +503,8 @@ func (m *model) renderNodeLine(ref nodeRef, selected bool) string {
 		}
 		body := lipgloss.JoinHorizontal(lipgloss.Left, indicator, " ", box, " ", groupStyle.Render(title))
 		content = body
-
-	case nodeFile:
-		entry := m.groups[ref.group].Files[ref.file]
+	} else {
+		entry := m.list.Groups[row.Group].Files[row.File]
 		mark := markBox(entry.Marked)
 		// Add a bit of space between the checkbox and filename for readability.
 		markStr := "  " + mark + "  "
@@ -859,36 +556,36 @@ func markBox(marked bool) string {
 
 // After action is performed we cam update the status of file so the user
 // can see what has actually happened.
-func formatFileStatus(entry *fileEntry, maxWidth int) string {
+func formatFileStatus(entry *dupview.FileEntry, maxWidth int) string {
 	if maxWidth <= 0 {
 		return ""
 	}
 	switch entry.Status {
-	case fileStatusDeleted:
+	case dupview.FileStatusDeleted:
 		text := "DELETED"
 		if runewidth.StringWidth(text) > maxWidth {
 			text = runewidth.Truncate(text, maxWidth, "…")
 		}
 		return " " + statusDeletedStyle.Render(text)
-	case fileStatusLinked:
+	case dupview.FileStatusLinked:
 		text := "LINKED"
 		if runewidth.StringWidth(text) > maxWidth {
 			text = runewidth.Truncate(text, maxWidth, "…")
 		}
 		return " " + statusDeletedStyle.Render(text)
-	case fileStatusReflinked:
+	case dupview.FileStatusReflinked:
 		text := "REFLINK"
 		if runewidth.StringWidth(text) > maxWidth {
 			text = runewidth.Truncate(text, maxWidth, "…")
 		}
 		return " " + statusDeletedStyle.Render(text)
-	case fileStatusSkipped:
+	case dupview.FileStatusSkipped:
 		text := "SKIPPED: " + entry.Message
 		if runewidth.StringWidth(text) > maxWidth {
 			text = runewidth.Truncate(text, maxWidth, "…")
 		}
 		return " " + resultStyle.Render(text)
-	case fileStatusError:
+	case dupview.FileStatusError:
 		text := "ERROR"
 		if entry.Message != "" {
 			text = "ERROR: " + entry.Message
@@ -909,118 +606,4 @@ func (m *model) effectiveWidth() int {
 		return 80
 	}
 	return m.width
-}
-
-// adjustScroll ensures the scroll offset keeps the cursor within the viewport
-// and clamps both cursor and scroll to valid ranges.
-// TODO: Refactor to use min/max
-func (m *model) adjustScroll() {
-	if len(m.visible) == 0 || m.mode != modeTree {
-		m.scroll = 0
-		return
-	}
-	contentH := max(m.listAreaHeight(), 1)
-
-	// Clamp cursor to valid range.
-	if m.cursor < 0 {
-		m.cursor = 0
-	}
-	if m.cursor >= len(m.visible) {
-		m.cursor = len(m.visible) - 1
-	}
-
-	// Clamp scroll to [0, maxScroll].
-	maxScroll := max(len(m.visible)-contentH, 0)
-	if m.scroll < 0 {
-		m.scroll = 0
-	}
-	if m.scroll > maxScroll {
-		m.scroll = maxScroll
-	}
-
-	// Ensure cursor is visible inside [scroll, scroll+contentH-1].
-	if m.cursor < m.scroll {
-		m.scroll = m.cursor
-	} else if m.cursor >= m.scroll+contentH {
-		m.scroll = max(m.cursor-contentH+1, 0)
-		m.scroll = min(m.scroll, maxScroll)
-	}
-
-	m.recordGroupFocus()
-}
-
-func (m *model) setSortMode(mode sortMode) {
-	if mode < 0 || int(mode) >= sortModeCount {
-		return
-	}
-	if m.sortMode == mode {
-		return
-	}
-	m.sortMode = mode
-	m.sortGroups()
-	m.rebuildVisibleNodes()
-}
-
-func (m *model) cycleSortMode() {
-	next := sortMode((int(m.sortMode) + 1) % sortModeCount)
-	m.setSortMode(next)
-}
-
-func (m *model) sortGroups() {
-	if m.sortMode < 0 || int(m.sortMode) >= sortModeCount {
-		m.sortMode = sortByTotalSize
-	}
-	if m.sortMode == sortByPath {
-		sortGroupsByPath(m.groups)
-		return
-	}
-	dupview.SortGroups(m.groups, m.sortMode)
-}
-
-func sortGroupsByPath(groups []*duplicateGroup) {
-	sort.SliceStable(groups, func(i, j int) bool {
-		left := groupPathSortKey(groups[i])
-		right := groupPathSortKey(groups[j])
-		if left == right {
-			return groups[i].Title < groups[j].Title
-		}
-		return left < right
-	})
-}
-
-func groupPathSortKey(group *duplicateGroup) string {
-	if group == nil || len(group.Files) == 0 {
-		return ""
-	}
-	key := ""
-	for _, entry := range group.Files {
-		if entry == nil || entry.Path == "" {
-			continue
-		}
-		path := strings.ToLower(entry.Path)
-		if key == "" || path < key {
-			key = path
-		}
-	}
-	return key
-}
-
-func (m *model) recordGroupFocus() {
-	node := m.currentNode()
-	if node == nil || node.typ != nodeGroup {
-		return
-	}
-	if node.group < 0 || node.group >= len(m.groups) {
-		return
-	}
-	m.lastGroupIdx = node.group
-}
-
-func isAlphaNumeric(r rune) bool {
-	return dupview.IsAlphaNumeric(r)
-}
-
-// GenConfirmationCode generates a random alphanumeric confirmation code.
-func GenConfirmationCode() string {
-	return dupview.GenConfirmationCode()
 }
