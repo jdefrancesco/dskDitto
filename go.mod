@@ -11,7 +11,7 @@ require (
 	github.com/muesli/cancelreader v0.2.2
 	github.com/pterm/pterm v0.12.82
 	github.com/sirupsen/logrus v1.9.4
-	golang.org/x/sync v0.20.0
+	golang.org/x/sync v0.21.0
 	golang.org/x/sys v0.45.0
 	lukechampine.com/blake3 v1.4.1
 )
@@ -48,5 +48,5 @@ require (
 	golang.org/x/exp v0.0.0-20251125195548-87e1e737ad39 // indirect
 	golang.org/x/net v0.55.0 // indirect
 	golang.org/x/term v0.43.0 // indirect
-	golang.org/x/text v0.37.0 // indirect
+	golang.org/x/text v0.39.0 // indirect
 )
